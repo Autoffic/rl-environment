@@ -71,6 +71,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         curriculum: bool = False,
         curriculum_progress: float = 0.0,
         include_elapsed_green: bool = True,
+        obs_mode: str | None = None,
+        reward_mode: str = "throughput_waiting",
+        force_switch_after_max_green: bool | None = None,
     ) -> None:
 
         SUMO_FILES = pathlib.Path(__file__).parents[0].joinpath("sumo-files")
@@ -97,9 +100,43 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         self.route_file = route_file
 
         self.action_space = gym.spaces.Discrete(POSSIBLE_TRAFFIC_LIGHT_CONFIGURATION)
-        self.include_elapsed_green = include_elapsed_green
-        self.observation_size = NUMBER_OF_LANES_TO_OBSERVE + (
-            3 if include_elapsed_green else 2
+
+        # ------------------------------------------------------------------
+        # Observation layout knob (A/B all the way back to the 2024 layout):
+        #   raw                          -> 12 raw lane counts                 (2024)
+        #   raw_phase                    -> 12 raw counts + phase index        (13)
+        #   raw_phase_elapsed            -> 12 raw + phase + elapsed green     (v2026_08)
+        #   fraction_total_phase         -> lane fractions + total + phase     (14)
+        #   fraction_total_phase_elapsed -> fractions + total + phase + elapsed (v2026_09)
+        # `include_elapsed_green` is kept for backwards compatibility: when
+        # obs_mode is None it selects between the two fraction layouts.
+        # ------------------------------------------------------------------
+        OBS_MODES = (
+            "raw",
+            "raw_phase",
+            "raw_phase_elapsed",
+            "fraction_total_phase",
+            "fraction_total_phase_elapsed",
+        )
+        if obs_mode is None:
+            obs_mode = (
+                "fraction_total_phase_elapsed"
+                if include_elapsed_green
+                else "fraction_total_phase"
+            )
+        if obs_mode not in OBS_MODES:
+            raise ValueError(f"obs_mode must be one of {OBS_MODES}, got {obs_mode!r}")
+        self.obs_mode = obs_mode
+        self.use_elapsed_green = obs_mode in ("raw_phase_elapsed", "fraction_total_phase_elapsed")
+        self.use_phase = obs_mode != "raw"
+        self.use_fractions = obs_mode.startswith("fraction")
+        # kept in sync for any code that still checks it
+        self.include_elapsed_green = self.use_elapsed_green
+        self.observation_size = (
+            NUMBER_OF_LANES_TO_OBSERVE
+            + (1 if self.use_fractions else 0)
+            + (1 if self.use_phase else 0)
+            + (1 if self.use_elapsed_green else 0)
         )
         self.observation_space = gym.spaces.Box(
             low=0,
@@ -125,6 +162,39 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         self.reward_scale = reward_scale
         self.reward_clip = reward_clip if reward_clip is not None and reward_clip > 0 else float("inf")
         self.queue_pressure_penalty = queue_pressure_penalty
+
+        # ------------------------------------------------------------------
+        # Reward-shaping knob: picks the base reward function; every additive
+        # penalty above stays independently togglable via its weight (0 = off)
+        # and reward_clip (0 / None = no clip), so the whole 2024 -> latest
+        # reward spectrum is reachable through variables alone.
+        #   waiting              -> -mean waiting time per vehicle            (2024)
+        #   waiting_decrease     -> improvement in total waiting time
+        #   throughput_waiting   -> passing fraction - normalized waiting
+        #                           (the current composite, pairs w/ curriculum)
+        #   emission             -> -mean CO2 emission of present vehicles
+        #   speed                -> +mean speed of present vehicles
+        # ------------------------------------------------------------------
+        REWARD_MODES = (
+            "waiting",
+            "waiting_decrease",
+            "throughput_waiting",
+            "emission",
+            "speed",
+        )
+        if reward_mode not in REWARD_MODES:
+            raise ValueError(
+                f"reward_mode must be one of {REWARD_MODES}, got {reward_mode!r}"
+            )
+        self.reward_mode = reward_mode
+
+        # Forced switch after max green: None keeps the legacy behavior
+        # (enabled iff elapsed green is part of the observation).
+        self.force_switch_after_max_green = (
+            self.use_elapsed_green
+            if force_switch_after_max_green is None
+            else force_switch_after_max_green
+        )
 
         # The lanes are in order as defined in the network file, changing the order tampers with the observation
         # The order is from west, north, east and south
@@ -204,11 +274,12 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
                 self.connection_present = False
 
     def _build_observation(self, junction_with_lights: str) -> numpy.ndarray:
-        """Build the normalized observation.
+        """Build the observation in the layout selected by `obs_mode`.
 
-        Layout: per-lane fraction of the total vehicles on the observed lanes
-        (scale-invariant shape) + total vehicle count (raw load) + current
-        green phase index (0..3) + optionally elapsed green time (seconds).
+        raw* layouts keep raw per-lane vehicle counts (2024-style); fraction*
+        layouts use the per-lane fraction of the total + total count
+        (scale-invariant shape). Phase index and elapsed green are appended
+        only when the selected layout includes them.
         """
         lane_counts = [
             self.conn.lane.getLastStepVehicleNumber(lane)
@@ -216,15 +287,24 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         ]
         total = max(sum(lane_counts), 1)
 
+        n_lanes = len(self.lanes_to_observe)
         lanes_observation = numpy.zeros(int(self.observation_size))
-        for i, count in enumerate(lane_counts):
-            lanes_observation[i] = count / total
-        lanes_observation[NUMBER_OF_LANES_TO_OBSERVE] = total
-        lanes_observation[NUMBER_OF_LANES_TO_OBSERVE + 1] = (
-            self.conn.trafficlight.getPhase(junction_with_lights) // 2
-        )
-        if self.include_elapsed_green:
-            lanes_observation[NUMBER_OF_LANES_TO_OBSERVE + 2] = self.elapsed_green
+        i = n_lanes
+        if self.use_fractions:
+            for j, count in enumerate(lane_counts):
+                lanes_observation[j] = count / total
+            lanes_observation[i] = total
+            i += 1
+        else:
+            for j, count in enumerate(lane_counts):
+                lanes_observation[j] = count
+        if self.use_phase:
+            lanes_observation[i] = (
+                self.conn.trafficlight.getPhase(junction_with_lights) // 2
+            )
+            i += 1
+        if self.use_elapsed_green:
+            lanes_observation[i] = self.elapsed_green
         return lanes_observation
 
     def step(self, action):
@@ -246,9 +326,11 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
 
         forced_switch = False
         info["forced_switch"] = False
-        # enable force switch only if green time is in observation
+        # force a switch when the phase would be held past max_green
+        # (togglable via force_switch_after_max_green)
         if (
-            self.include_elapsed_green and  float(action) == current_state / 2
+            self.force_switch_after_max_green
+            and float(action) == current_state / 2
         ):  # dividing by 2 as green phases is 0, 2, 4, 6
             # holding the same phase past max_green is forbidden: force a switch
             if self.elapsed_green + self.min_green > self.max_green:
@@ -531,8 +613,15 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         )
 
     def calculate_reward(self) -> float:
-
-        return self.composite_reward()
+        """Dispatch to the base reward selected by `reward_mode`."""
+        dispatch = {
+            "waiting": self.reward_on_average_waiting_time,
+            "waiting_decrease": self.reward_on_decrease_in_waiting_time,
+            "throughput_waiting": self.reward_on_throughput_and_waiting,
+            "emission": self.reward_on_average_emission,
+            "speed": self.reward_on_average_speed,
+        }
+        return dispatch[self.reward_mode]()
 
     def reward_on_decrease_in_waiting_time(self) -> float:
         """

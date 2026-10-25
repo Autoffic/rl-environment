@@ -341,3 +341,23 @@ Observations:
 3. On a good model: repoint `scripts/sweep.py NEW_MODEL`, run the 9-cell
    head-to-head, compare mean waiting / green durations against the fixed
    cycle and the 2026-08-16 baseline.
+---
+
+## 10. Full 2024<->latest A/B spectrum via variables only (2026-10-25)
+
+Every historical configuration is now reachable by changing knobs alone —
+no code edits. Wired through `train.py` CLI, `configs.json` presets, and
+`run_auto_tuning.py` (which also picks the matching inference obs-layout).
+
+| Axis | Knob | Values (oldest -> newest) |
+|------|------|---------------------------|
+| observation | `obs_mode` (env/train CLI) | `raw` (2024, 12) -> `raw_phase` (13) -> `raw_phase_elapsed` (AUG18, 14) -> `fraction_total_phase` (14) -> `fraction_total_phase_elapsed` (current, 15) |
+| reward | `reward_mode` (env/train CLI) | `waiting` (2024 mean wait) -> `waiting_decrease` -> `throughput_waiting` (current composite) -> `emission` / `speed` |
+| reward terms | weights | `forced_switch_penalty`, `switch_penalty`, `anti_starvation_*`, `queue_pressure_penalty`, `early_truncation_penalty` (0 = off), `reward_clip` (0 = no clip) |
+| environment | `force_switch_after_max_green` | on (current) / off (None = legacy: on iff elapsed green observed) |
+| environment | `curriculum` | lunar-lander difficulty ramp on/off; `mixed_regimes` random grid |
+
+`include_elapsed_green` is kept as a legacy alias: with `obs_mode=None` it
+selects between the two fraction layouts. Presets live in `configs.json`
+(`raw_2024`, `waiting_2024`, `forced_switch`, ...) and the matrix crosses
+them; `python scripts/run_auto_tuning.py` trains/sweeps/logs each combo.

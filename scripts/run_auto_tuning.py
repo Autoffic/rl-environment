@@ -204,6 +204,17 @@ def describe_changes(axis: str, variants_cfg: dict, exp: dict) -> str:
     return json.dumps(patch) if patch else "none"
 
 
+def obs_mode_to_layout(knobs: dict) -> str:
+    """Observation encoding traffic.py must use at inference for this model."""
+    mode = knobs.get("obs_mode")
+    if mode is None:
+        mode = ("fraction_total_phase_elapsed" if knobs.get("include_elapsed_green")
+                else "fraction_total_phase")
+    if mode.startswith("fraction"):
+        return "v2026_09"
+    return "v2026_08"  # raw* layouts (raw 12-dim models ignore the layout anyway)
+
+
 def main():
     p = argparse.ArgumentParser(description="Run the automated tuning grid.")
     p.add_argument("--config", type=pathlib.Path, default=ROOT / "configs.json")
@@ -295,7 +306,8 @@ def main():
             sweep_cmd += ["--densities", ",".join(str(d) for d in sweep_cfg["densities"])]
         for cname, cpath in sweep_cfg["baseline_controllers"].items():
             sweep_cmd += ["--controller", f"{cname}={cpath}"]
-        sweep_cmd += ["--controller", f"rl_trained={model_path}"]
+        sweep_cmd += ["--controller",
+                      f"rl_trained={model_path}@{obs_mode_to_layout(knobs)}"]
         if not run(sweep_cmd, exp_dir / "sweep.log", args.dry_run):
             results[name] = "sweep-failed"
             continue

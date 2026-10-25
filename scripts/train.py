@@ -97,6 +97,9 @@ def get_env(
     curriculum: bool = False,
     curriculum_progress: float | None = None,
     include_elapsed_green: bool = INCLUDE_ELAPSED_GREEN,
+    obs_mode: str | None = None,
+    reward_mode: str = "throughput_waiting",
+    force_switch_after_max_green: bool | None = None,
 ):
 
     from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
@@ -123,6 +126,9 @@ def get_env(
         "curriculum": curriculum,
         "curriculum_progress": curriculum_progress,
         "include_elapsed_green": include_elapsed_green,
+        "obs_mode": obs_mode,
+        "reward_mode": reward_mode,
+        "force_switch_after_max_green": force_switch_after_max_green,
     }
 
     # startmethod based on the platform, fork for linux and forkserver for windows
@@ -271,7 +277,26 @@ def parse_args():
     # --- observation ---
     p.add_argument("--include-elapsed-green", action=argparse.BooleanOptionalAction,
                    default=INCLUDE_ELAPSED_GREEN,
-                   help="obs-15 (elapsed green in obs) vs obs-14 (AUG18 layout)")
+                   help="obs-15 (elapsed green in obs) vs obs-14 (AUG18 layout); "
+                        "ignored when --obs-mode is given")
+    p.add_argument("--obs-mode",
+                   choices=["raw", "raw_phase", "raw_phase_elapsed",
+                            "fraction_total_phase", "fraction_total_phase_elapsed"],
+                   default=None,
+                   help="observation layout; 'raw' = 2024 lane counts, "
+                        "'raw_phase_elapsed' = AUG18, 'fraction_total_phase_elapsed' = current")
+
+    # --- reward / env-behavior mode knobs ---
+    p.add_argument("--reward-mode",
+                   choices=["waiting", "waiting_decrease", "throughput_waiting",
+                            "emission", "speed"],
+                   default="throughput_waiting",
+                   help="base reward: 'waiting' = 2024 mean-waiting-time, "
+                        "'throughput_waiting' = current composite")
+    p.add_argument("--force-switch-after-max-green",
+                   action=argparse.BooleanOptionalAction, default=None,
+                   help="force a switch when a phase is held past max_green "
+                        "(default: on iff elapsed green is in the observation)")
 
     # --- environment / curriculum ---
     p.add_argument("--curriculum", action=argparse.BooleanOptionalAction, default=CURRICULUM,
@@ -318,6 +343,9 @@ def train(
     base_seed: int | None = None,
     generate_new_route_files: bool = GENERATE_NEW_ROUTE_FILES,
     include_elapsed_green: bool = INCLUDE_ELAPSED_GREEN,
+    obs_mode: str | None = None,
+    reward_mode: str = "throughput_waiting",
+    force_switch_after_max_green: bool | None = None,
     curriculum: bool = CURRICULUM,
     updates_per_stage: int = UPDATES_PER_STAGE,
     min_green: int = MIN_GREEN_TIME,
@@ -394,6 +422,9 @@ def train(
         curriculum=curriculum,
         curriculum_progress=curriculum_progress,
         include_elapsed_green=include_elapsed_green,
+        obs_mode=obs_mode,
+        reward_mode=reward_mode,
+        force_switch_after_max_green=force_switch_after_max_green,
         min_green=min_green,
         max_green=max_green,
         yellow_time=yellow_time,
@@ -437,6 +468,9 @@ def train(
         total_timesteps=int(eval_timesteps),
         base_seed=42,
         include_elapsed_green=include_elapsed_green,
+        obs_mode=obs_mode,
+        reward_mode=reward_mode,
+        force_switch_after_max_green=force_switch_after_max_green,
         min_green=min_green,
         max_green=max_green,
         yellow_time=yellow_time,
@@ -490,6 +524,11 @@ def train(
         "tag": tag,
         "total_timesteps": int(total_timesteps),
         "sumo_horizon": int(sumo_horizon),
+        "obs_mode": obs_mode or (
+            "fraction_total_phase_elapsed" if include_elapsed_green else "fraction_total_phase"
+        ),
+        "reward_mode": reward_mode,
+        "force_switch_after_max_green": force_switch_after_max_green,
         "include_elapsed_green": include_elapsed_green,
         "curriculum": curriculum,
         "min_green": min_green, "max_green": max_green, "yellow_time": yellow_time,

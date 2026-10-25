@@ -4,9 +4,9 @@
     "  run                  : global run-shape knobs (timesteps, horizons, seed).",
     "  defaults             : baseline values for every train.py knob; each",
     "                         experiment variant overrides only what it changes.",
-    "  observation_variants : named observation-encoding presets.",
-    "  reward_variants      : named reward-shaping presets (env reward knobs).",
-    "  env_variants         : named environment/curriculum presets.",
+    "  observation_variants : named observation-layout presets (2024 -> latest).",
+    "  reward_variants      : named reward presets (2024 mean-wait -> current composite).",
+    "  env_variants         : named environment/switch/curriculum presets.",
     "  matrix               : which named presets to Cartesian-cross into experiments.",
     "                         experiment name -> obs_<obs>_rew_<reward>_env_<env>.",
     "  extra_experiments    : optional one-off named experiments outside the matrix.",
@@ -49,33 +49,101 @@
     "ent_coeff": 0.1,
     "gamma": 0.99,
     "generate_new_route_files": true,
-    "use_vecnormalize": true
+    "use_vecnormalize": true,
+    "obs_mode": null,
+    "reward_mode": "throughput_waiting",
+    "force_switch_after_max_green": null
   },
   "observation_variants": {
-    "obs14_no_elapsed": {"include_elapsed_green": false},
-    "obs15_elapsed": {"include_elapsed_green": true}
+    "raw_2024": {
+      "obs_mode": "raw"
+    },
+    "raw_phase_elapsed_aug18": {
+      "obs_mode": "raw_phase_elapsed"
+    },
+    "fraction_total_phase": {
+      "obs_mode": "fraction_total_phase"
+    },
+    "fraction_total_phase_elapsed": {
+      "obs_mode": "fraction_total_phase_elapsed"
+    }
   },
   "reward_variants": {
-    "aug18": {"queue_pressure_penalty": 0, "early_truncation_penalty": 0},
-    "queue_pressure": {"queue_pressure_penalty": 0.2, "early_truncation_penalty": 0},
-    "early_trunc": {"queue_pressure_penalty": 0, "early_truncation_penalty": 50}
+    "waiting_2024": {
+      "reward_mode": "waiting",
+      "forced_switch_penalty": 0,
+      "switch_penalty": 0,
+      "anti_starvation_penalty": 0,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0
+    },
+    "waiting_switch": {
+      "reward_mode": "waiting",
+      "forced_switch_penalty": 1,
+      "switch_penalty": 15,
+      "anti_starvation_penalty": 0,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0
+    },
+    "waiting_switch_starvation": {
+      "reward_mode": "waiting",
+      "forced_switch_penalty": 1,
+      "switch_penalty": 15,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0.25,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0
+    },
+    "throughput_current": {
+      "reward_mode": "throughput_waiting",
+      "forced_switch_penalty": 1,
+      "switch_penalty": 15,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0.25,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 200
+    }
   },
   "env_variants": {
-    "mixed_regimes": {"curriculum": false},
-    "curriculum": {"curriculum": true, "sumo_horizon": 20000}
+    "no_forced_switch": {
+      "force_switch_after_max_green": false
+    },
+    "forced_switch": {
+      "force_switch_after_max_green": true
+    },
+    "mixed_regimes": {
+      "curriculum": false
+    },
+    "curriculum": {
+      "curriculum": true,
+      "sumo_horizon": 20000
+    }
   },
   "matrix": {
-    "observation": ["obs14_no_elapsed", "obs15_elapsed"],
-    "reward": ["aug18"],
-    "environment": ["mixed_regimes", "curriculum"]
+    "observation": [
+      "raw_2024",
+      "fraction_total_phase_elapsed"
+    ],
+    "reward": [
+      "waiting_2024",
+      "throughput_current"
+    ],
+    "environment": [
+      "forced_switch",
+      "curriculum"
+    ]
   },
   "extra_experiments": [
     {
       "name": "starvation_probe",
       "overrides": {
+        "obs_mode": "fraction_total_phase_elapsed",
         "anti_starvation_threshold": 40,
         "anti_starvation_penalty": 0.5,
-        "include_elapsed_green": true,
         "curriculum": false
       }
     }
