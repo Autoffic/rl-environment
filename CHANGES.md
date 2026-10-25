@@ -352,7 +352,7 @@ no code edits. Wired through `train.py` CLI, `configs.json` presets, and
 | Axis | Knob | Values (oldest -> newest) |
 |------|------|---------------------------|
 | observation | `obs_mode` (env/train CLI) | `raw` (2024, 12) -> `raw_phase` (13) -> `raw_phase_elapsed` (AUG18, 14) -> `fraction_total_phase` (14) -> `fraction_total_phase_elapsed` (current, 15) |
-| reward | `reward_mode` (env/train CLI) | `waiting` (2024 mean wait) -> `waiting_decrease` -> `throughput_waiting` (current composite) -> `emission` / `speed` |
+| reward | `reward_mode` (env/train CLI) | single component or weighted combination: `waiting` (2024 mean wait) -> `waiting_decrease` -> `throughput_waiting` (current composite) -> `emission` / `speed`; e.g. `waiting+0.5*emission`, `0.01*emission+0.3*speed` |
 | reward terms | weights | `forced_switch_penalty`, `switch_penalty`, `anti_starvation_*`, `queue_pressure_penalty`, `early_truncation_penalty` (0 = off), `reward_clip` (0 = no clip) |
 | environment | `force_switch_after_max_green` | on (current) / off (None = legacy: on iff elapsed green observed) |
 | environment | `curriculum` | lunar-lander difficulty ramp on/off; `mixed_regimes` random grid |
@@ -361,3 +361,17 @@ no code edits. Wired through `train.py` CLI, `configs.json` presets, and
 selects between the two fraction layouts. Presets live in `configs.json`
 (`raw_2024`, `waiting_2024`, `forced_switch`, ...) and the matrix crosses
 them; `python scripts/run_auto_tuning.py` trains/sweeps/logs each combo.
+
+---
+
+## 11. Weighted reward combinations (2026-10-25)
+
+`reward_mode` now accepts '+'-joined weighted combinations of the base
+components (waiting, waiting_decrease, throughput_waiting, emission, speed):
+`--reward-mode "waiting+0.5*emission"`, `--reward-mode "1.0*emission+0.2*speed"`.
+Omitted weight = 1.0. Natural scales differ a lot (emission ~ -1000s mg/s,
+waiting ~ 0..-10 s/veh, speed ~ 0..13 m/s, throughput_waiting ~ +/-100), so
+pick weights to balance - e.g. 0.005-0.01 for emission. reward_clip still
+bounds the total. Presets added to configs.json: `emission_speed_weighted`
+(0.01*emission+0.3*speed), `waiting_emission_mix` (waiting+0.005*emission);
+`emission_speed_weighted_probe` extra experiment is runnable as-is.

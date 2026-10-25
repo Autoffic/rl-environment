@@ -5,7 +5,11 @@
     "  defaults             : baseline values for every train.py knob; each",
     "                         experiment variant overrides only what it changes.",
     "  observation_variants : named observation-layout presets (2024 -> latest).",
-    "  reward_variants      : named reward presets (2024 mean-wait -> current composite).",
+    "  reward_variants      : named reward presets. reward_mode accepts a single",
+    "                         component or '+-joined weighted combination', e.g.",
+    "                         'waiting', 'waiting+0.5*emission', '1.0*emission+0.2*speed'.",
+    "                         components: waiting, waiting_decrease, throughput_waiting,",
+    "                         emission, speed (weight defaults to 1.0 when omitted).",
     "  env_variants         : named environment/switch/curriculum presets.",
     "  matrix               : which named presets to Cartesian-cross into experiments.",
     "                         experiment name -> obs_<obs>_rew_<reward>_env_<env>.",
@@ -106,6 +110,26 @@
       "queue_pressure_penalty": 0,
       "early_truncation_penalty": 0,
       "reward_clip": 200
+    },
+    "emission_speed_weighted": {
+      "reward_mode": "0.01*emission+0.3*speed",
+      "forced_switch_penalty": 1,
+      "switch_penalty": 15,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0.25,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 200
+    },
+    "waiting_emission_mix": {
+      "reward_mode": "waiting+0.005*emission",
+      "forced_switch_penalty": 1,
+      "switch_penalty": 15,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0.25,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0
     }
   },
   "env_variants": {
@@ -144,6 +168,21 @@
         "obs_mode": "fraction_total_phase_elapsed",
         "anti_starvation_threshold": 40,
         "anti_starvation_penalty": 0.5,
+        "curriculum": false
+      }
+    },
+    {
+      "name": "emission_speed_weighted_probe",
+      "overrides": {
+        "reward_mode": "0.01*emission+0.3*speed",
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "obs_mode": "fraction_total_phase_elapsed",
         "curriculum": false
       }
     }

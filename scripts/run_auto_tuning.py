@@ -134,6 +134,8 @@ def merged_knobs(cfg: dict, exp: dict) -> dict:
 def knob_to_flags(knobs: dict) -> list[str]:
     flags = []
     for key, value in knobs.items():
+        if value is None:
+            continue  # None = "use the train.py default", never a CLI value
         if key in FLAG_OVERRIDES:
             flags += [f"--{FLAG_OVERRIDES[key]}", str(value)]
         elif key in NEGATED_FLAGS:

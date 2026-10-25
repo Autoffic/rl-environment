@@ -174,19 +174,52 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         #                           (the current composite, pairs w/ curriculum)
         #   emission             -> -mean CO2 emission of present vehicles
         #   speed                -> +mean speed of present vehicles
+        #
+        # Components can also be COMBINED with weights in `reward_mode`:
+        #   "waiting"                          (single, as before)
+        #   "waiting+0.5*emission"             (weighted sum)
+        #   "1.0*emission+0.2*speed+waiting"   (any mix; w=1.0 when omitted)
+        # Note the natural scales differ (waiting ~ 0..-10 s/veh,
+        # throughput_waiting ~ +/-100 via reward_scale, emission ~ -1000s mg/s,
+        # speed ~ 0..13 m/s) - pick weights to balance them; reward_clip still
+        # bounds the total.
         # ------------------------------------------------------------------
-        REWARD_MODES = (
+        REWARD_COMPONENTS = (
             "waiting",
             "waiting_decrease",
             "throughput_waiting",
             "emission",
             "speed",
         )
-        if reward_mode not in REWARD_MODES:
-            raise ValueError(
-                f"reward_mode must be one of {REWARD_MODES}, got {reward_mode!r}"
-            )
+
+        def parse_reward_mode(spec: str):
+            """'waiting+0.5*emission' -> [('waiting', 1.0), ('emission', 0.5)]"""
+            terms = []
+            for part in str(spec).split("+"):
+                part = part.strip()
+                if not part:
+                    continue
+                weight, name = 1.0, part
+                if "*" in part:
+                    w_str, name = part.split("*", 1)
+                    try:
+                        weight = float(w_str)
+                    except ValueError:
+                        raise ValueError(
+                            f"bad weight in reward_mode term {part!r} (want 'w*name')"
+                        )
+                if name not in REWARD_COMPONENTS:
+                    raise ValueError(
+                        f"reward_mode components must be from {REWARD_COMPONENTS}, "
+                        f"got {name!r} in {spec!r}"
+                    )
+                terms.append((name, weight))
+            if not terms:
+                raise ValueError(f"reward_mode {spec!r} parses to no components")
+            return terms
+
         self.reward_mode = reward_mode
+        self.reward_terms = parse_reward_mode(reward_mode)
 
         # Forced switch after max green: None keeps the legacy behavior
         # (enabled iff elapsed green is part of the observation).
@@ -613,15 +646,22 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         )
 
     def calculate_reward(self) -> float:
-        """Dispatch to the base reward selected by `reward_mode`."""
-        dispatch = {
+        """Weighted sum of the base rewards selected by `reward_mode`.
+
+        reward_mode accepts a single component name or a '+'-joined spec with
+        optional 'weight*' prefixes, e.g. 'waiting', 'waiting+0.5*emission',
+        '1.0*emission+0.2*speed'.
+        """
+        component_fns = {
             "waiting": self.reward_on_average_waiting_time,
             "waiting_decrease": self.reward_on_decrease_in_waiting_time,
             "throughput_waiting": self.reward_on_throughput_and_waiting,
             "emission": self.reward_on_average_emission,
             "speed": self.reward_on_average_speed,
         }
-        return dispatch[self.reward_mode]()
+        return sum(
+            weight * component_fns[name]() for name, weight in self.reward_terms
+        )
 
     def reward_on_decrease_in_waiting_time(self) -> float:
         """

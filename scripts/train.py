@@ -287,12 +287,12 @@ def parse_args():
                         "'raw_phase_elapsed' = AUG18, 'fraction_total_phase_elapsed' = current")
 
     # --- reward / env-behavior mode knobs ---
-    p.add_argument("--reward-mode",
-                   choices=["waiting", "waiting_decrease", "throughput_waiting",
-                            "emission", "speed"],
-                   default="throughput_waiting",
-                   help="base reward: 'waiting' = 2024 mean-waiting-time, "
-                        "'throughput_waiting' = current composite")
+    p.add_argument("--reward-mode", type=str, default="throughput_waiting",
+                   help="base reward, or a '+/-joined weighted combination': "
+                        "'waiting' (2024 mean-wait), 'throughput_waiting' (current), "
+                        "'waiting+0.5*emission', '1.0*emission+0.2*speed', ... "
+                        "components: waiting, waiting_decrease, throughput_waiting, "
+                        "emission, speed")
     p.add_argument("--force-switch-after-max-green",
                    action=argparse.BooleanOptionalAction, default=None,
                    help="force a switch when a phase is held past max_green "
