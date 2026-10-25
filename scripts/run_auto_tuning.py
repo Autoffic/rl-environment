@@ -55,10 +55,18 @@ def sumo_env() -> dict:
     """Environment for subprocesses (SUMO_HOME, libsumo), like setup.sh."""
     env = dict(os.environ)
     if "SUMO_HOME" not in env or not env["SUMO_HOME"]:
-        venv = pathlib.Path(sys.executable).resolve().parents[1]
-        candidates = sorted(venv.glob("lib/python3.*/site-packages/sumo"))
-        if candidates:
-            env["SUMO_HOME"] = str(candidates[-1])
+        # locate the venv's sumo package directly (handles lib/ and lib64/)
+        try:
+            import sumo  # noqa: F401
+            env["SUMO_HOME"] = str(pathlib.Path(sumo.__file__).parent)
+        except ImportError:
+            venv = pathlib.Path(sys.executable).resolve().parents[1]
+            candidates = sorted(
+                list(venv.glob("lib/python3.*/site-packages/sumo"))
+                + list(venv.glob("lib64/python3.*/site-packages/sumo"))
+            )
+            if candidates:
+                env["SUMO_HOME"] = str(candidates[-1])
     env.setdefault("LIBSUMO_AS_TRACI", "1")
     env.setdefault("OMP_NUM_THREADS", "2")
     env.setdefault("MKL_NUM_THREADS", "2")
@@ -155,7 +163,7 @@ def find_model(tag: str) -> pathlib.Path | None:
 
 def run(cmd: list[str], log_path: pathlib.Path | None, dry: bool) -> bool:
     printable = " ".join(str(c) for c in cmd)
-    print(f"  $ {printable}")
+    print(f"  $ {printable}", flush=True)
     if dry:
         return True
     if log_path is not None:
@@ -178,8 +186,8 @@ def changed_axes(exp: dict, knobs: dict, defaults: dict) -> list[str]:
     axes = []
     for axis, preset in exp["sources"].items():
         patch = exp["overrides"]
-        # only list the axis if its patch actually changed a default value
-        if any(knobs.get(k) != v for k, v in patch.items()):
+        # list the axis only if its patch actually changed a default value
+        if any(defaults.get(k) != v for k, v in patch.items()):
             axes.append(preset)
     return axes or ["default"]
 
@@ -304,7 +312,7 @@ def main():
                       "--reward-change", describe_changes("reward", cfg, exp),
                       "--env-change", describe_changes("environment", cfg, exp),
                       "--trained-model", str(model_path.relative_to(ROOT)),
-                      "--note", f"auto run {stamp}; knobs in experiments/{name}/{stamp}/config.json"]
+                      "--note", f"auto run {stamp}; overrides={json.dumps(exp['overrides'])}"]
         if run(master_cmd, None, args.dry_run):
             results[name] = "ok"
         else:
