@@ -232,6 +232,10 @@ def main():
                    help="print the planned commands without running them")
     p.add_argument("--no-log-master", action="store_true",
                    help="skip appending to tuning_logs/master_comparison.csv")
+    p.add_argument("--resume", action="store_true",
+                   help="skip experiments marked done by a previous run "
+                        "(marker: experiments/<name>/DONE); re-run the same "
+                        "command after a failure to continue where it stopped")
     args = p.parse_args()
 
     cfg = load_config(args.config)
@@ -263,6 +267,12 @@ def main():
     results = {}
     for i, exp in enumerate(experiments, 1):
         name = exp["name"]
+        done_marker = ROOT / "experiments" / name / "DONE"
+        if args.resume and done_marker.exists() and not args.dry_run:
+            print(f"\n=== [{i}/{len(experiments)}] {name} -> already done, skipping "
+                  f"({done_marker.relative_to(ROOT)})", flush=True)
+            results[name] = "skipped (done)"
+            continue
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         exp_dir = ROOT / "experiments" / name / stamp
         print(f"\n=== [{i}/{len(experiments)}] {name} -> {exp_dir.relative_to(ROOT)}", flush=True)
@@ -333,6 +343,10 @@ def main():
             results[name] = "ok"
         else:
             results[name] = "log-failed"
+            continue
+        if not args.dry_run:
+            done_marker.parent.mkdir(parents=True, exist_ok=True)
+            done_marker.write_text(f"{stamp}\n")
 
     print("\n=== summary ===")
     for name, status in results.items():
