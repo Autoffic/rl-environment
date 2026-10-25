@@ -20,7 +20,7 @@
     "(underscores -> dashes, booleans -> --flag / --no-flag)."
   ],
   "run": {
-    "train_timesteps": 50000,
+    "train_timesteps": 500000,
     "sumo_horizon": 20000,
     "eval_timesteps": 1000,
     "eval_episodes": 20,
