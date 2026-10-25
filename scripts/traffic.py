@@ -83,6 +83,17 @@ ROOT = Path(os.path.relpath(ROOT, Path.cwd()))  # relative
 # which probably wasn't used during training
 from custom_gym.envs.custom_env_dir.generateRouteFile import generate_routefile
 
+# 2026-spec constants (single source of truth: the env module)
+from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
+    APPROACH_EDGE_PREFIXES,
+    EXPECTED_SERVED_LANES,
+    HALTING_OBS_SCALE,
+    PHASE_DEMAND_SCALE,
+    ARRIVAL_RATE_SCALE,
+    PHASE_STEPS_CAP,
+    ARRIVAL_EMA_ALPHA,
+)
+
 # constants
 TRAFFIC_INTERSECTION_TYPE = "triple"
 TOTAL_TIMESTEPS = 100000  # This is the sumo timestep which is somewhat independent of steps taken by model in simulation
@@ -144,6 +155,53 @@ def load_model(path: str | Path = model_path):
     global model
     print(f"Loading model from {path}")
     model = PPO.load(str(path))
+
+
+def _spec_collect_arrivals(arrived: list) -> None:
+    """Per simulated second: count vehicles inserted on each approach's first
+    edge (getDepartedIDList + getRoadID, mapped E0->W, -E1->N, -E2->E, -E3->S).
+    Mirrors TrafficIntersectionEnvTripleLaneGUI._collect_arrivals."""
+    for vid in traci.simulation.getDepartedIDList():
+        try:
+            edge = traci.vehicle.getRoadID(vid)
+        except Exception:
+            continue  # vehicle already gone within the second
+        for a, prefix in enumerate(APPROACH_EDGE_PREFIXES):
+            if edge.startswith(prefix):
+                arrived[a] += 1
+                break
+
+
+def _spec_build_observation(
+    lanes_to_observe: list,
+    obs_dim: int,
+    arrival_ema: list,
+    steps_in_phase: int,
+    phase_idx: int,
+) -> numpy.ndarray:
+    """2026-spec 25-dim observation (float32, clipped to [0, 1]):
+      0-11  halting count per lane        min(x/20, 1)
+      12-15 current phase one-hot
+      16    time in phase                 min(x, 4)/4
+      17-20 per-phase demand D_a          min(D_a/40, 1)
+      21-24 arrival-rate EMA per approach min(x/0.3, 1)
+    Mirrors TrafficIntersectionEnvTripleLaneGUI._build_observation(spec25)."""
+    obs = numpy.zeros(obs_dim, dtype=numpy.float32)
+    for i, lane in enumerate(lanes_to_observe):
+        h = traci.lane.getLastStepHaltingNumber(lane)
+        obs[i] = min(h / HALTING_OBS_SCALE, 1.0)
+    if 0 <= phase_idx < 4:
+        obs[12 + phase_idx] = 1.0
+    obs[16] = min(steps_in_phase, PHASE_STEPS_CAP) / PHASE_STEPS_CAP
+    for a in range(4):
+        demand = sum(
+            traci.lane.getLastStepHaltingNumber(lane)
+            for lane in EXPECTED_SERVED_LANES[a]
+        )
+        obs[17 + a] = min(demand / PHASE_DEMAND_SCALE, 1.0)
+    for a in range(4):
+        obs[21 + a] = min(arrival_ema[a] / ARRIVAL_RATE_SCALE, 1.0)
+    return obs
 
 
 def run(use_rl: bool = False, connection_label=None, unique_identifier: str | None = None, total_timesteps: int | None = None):
@@ -305,14 +363,28 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
         obs_dim = int(model.observation_space.shape[0])
         elapsed_green = 0.0  # seconds the current green phase has been active
 
+        # 2026-spec (spec25) observation state, mirrors the env:
+        #   halting-based 25-dim obs + per-approach arrival-rate EMA + steps in phase
+        is_spec25 = OBS_LAYOUT == "spec25" and obs_dim == 25
+        spec_arrival_ema = [0.0] * 4
+        spec_arrived = [0] * 4
+        spec_steps_in_phase = 0
+        spec_prev_action = None
+        held_phase = False
+
         while step < horizon:
             if step == 0:  # setting the initial configuration
 
                 if not undefined_intersection:
-                    traci.trafficlight.setPhase(junction_with_lights, 4)
+                    # spec25 models are trained from phase 0 (env reset behaviour)
+                    traci.trafficlight.setPhase(
+                        junction_with_lights, 0 if is_spec25 else 4
+                    )
                     traci.addStepListener(step_listener)
 
                 traci.simulationStep()
+                if is_spec25:
+                    _spec_collect_arrivals(spec_arrived)
                 step = traci.simulation.getTime()
                 continue
             current_state = None
@@ -385,25 +457,34 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                     traci.lane.getLastStepVehicleNumber(lane)
                     for lane in lanes_to_observe
                 ]
-                lanes_observation = numpy.zeros(obs_dim)
-                if obs_dim <= n_lanes:
-                    for i, count in enumerate(lane_counts):
-                        lanes_observation[i] = count
+                if is_spec25:
+                    lanes_observation = _spec_build_observation(
+                        lanes_to_observe,
+                        obs_dim,
+                        spec_arrival_ema,
+                        spec_steps_in_phase,
+                        traci.trafficlight.getPhase(junction_with_lights) // 2,
+                    )
                 else:
-                    total = max(sum(lane_counts), 1)
-                    if OBS_LAYOUT == "v2026_08":
+                    lanes_observation = numpy.zeros(obs_dim)
+                    if obs_dim <= n_lanes:
                         for i, count in enumerate(lane_counts):
                             lanes_observation[i] = count
-                        lanes_observation[n_lanes] = current_state // 2
-                        if obs_dim > n_lanes + 1:
-                            lanes_observation[n_lanes + 1] = elapsed_green
                     else:
-                        for i, count in enumerate(lane_counts):
-                            lanes_observation[i] = count / total
-                        lanes_observation[n_lanes] = total
-                        lanes_observation[n_lanes + 1] = current_state // 2
-                        if obs_dim > n_lanes + 2:
-                            lanes_observation[n_lanes + 2] = elapsed_green
+                        total = max(sum(lane_counts), 1)
+                        if OBS_LAYOUT == "v2026_08":
+                            for i, count in enumerate(lane_counts):
+                                lanes_observation[i] = count
+                            lanes_observation[n_lanes] = current_state // 2
+                            if obs_dim > n_lanes + 1:
+                                lanes_observation[n_lanes + 1] = elapsed_green
+                        else:
+                            for i, count in enumerate(lane_counts):
+                                lanes_observation[i] = count / total
+                            lanes_observation[n_lanes] = total
+                            lanes_observation[n_lanes + 1] = current_state // 2
+                            if obs_dim > n_lanes + 2:
+                                lanes_observation[n_lanes + 2] = elapsed_green
 
                 before_prediction = time.time()
                 next_configuration, _state = model.predict(
@@ -423,6 +504,8 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                     traci.trafficlight.setPhase(junction_with_lights, current_state + 1)
                     while delta_yellow_time < YELLOW_TIME:
                         traci.simulationStep()
+                        if is_spec25:
+                            _spec_collect_arrivals(spec_arrived)
                         delta_yellow_time += 1
                     held_phase = False
             else:
@@ -447,6 +530,8 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
             )
             while delta_green_time < MIN_GREEN_TIME:
                 traci.simulationStep()
+                if is_spec25:
+                    _spec_collect_arrivals(spec_arrived)
                 delta_green_time += 1
 
             # update the age of the current green phase for the next observation
@@ -455,6 +540,24 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                     elapsed_green += MIN_GREEN_TIME
                 else:
                     elapsed_green = MIN_GREEN_TIME
+
+            # 2026 spec: lambda-hat EMA (from this step's arrivals) and
+            # steps-in-phase are updated at the end of the step, BEFORE the
+            # next observation is built - mirrors the env
+            if is_spec25:
+                step_seconds = (0 if held_phase else YELLOW_TIME) + MIN_GREEN_TIME
+                for a in range(4):
+                    lam = spec_arrived[a] / max(1, step_seconds)
+                    spec_arrival_ema[a] = (
+                        ARRIVAL_EMA_ALPHA * lam
+                        + (1.0 - ARRIVAL_EMA_ALPHA) * spec_arrival_ema[a]
+                    )
+                spec_arrived = [0] * 4
+                if spec_prev_action is not None and int(next_configuration) == spec_prev_action:
+                    spec_steps_in_phase += 1
+                else:
+                    spec_steps_in_phase = 1
+                spec_prev_action = int(next_configuration)
 
             step = traci.simulation.getTime()
         if step >= horizon:

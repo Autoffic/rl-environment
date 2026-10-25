@@ -141,7 +141,7 @@ def parse_args():
     )
     p.add_argument(
         "--obs-layout",
-        choices=["v2026_08", "v2026_09"],
+        choices=["v2026_08", "v2026_09", "spec25"],
         default="v2026_09",
         help="default observation encoding for controllers without an explicit @layout",
     )
@@ -174,7 +174,7 @@ def parse_controllers(args):
             path, _, layout = value.rpartition("@")
             if not path:  # no @layout suffix
                 path, layout = value, args.obs_layout
-            if layout and layout not in ("v2026_08", "v2026_09"):
+            if layout and layout not in ("v2026_08", "v2026_09", "spec25"):
                 raise SystemExit(f"bad obs layout in {spec!r}: {layout}")
             controllers.append((name, str(pathlib.Path(path).resolve()), layout or args.obs_layout))
     else:

@@ -281,10 +281,12 @@ def parse_args():
                         "ignored when --obs-mode is given")
     p.add_argument("--obs-mode",
                    choices=["raw", "raw_phase", "raw_phase_elapsed",
-                            "fraction_total_phase", "fraction_total_phase_elapsed"],
+                            "fraction_total_phase", "fraction_total_phase_elapsed",
+                            "spec25"],
                    default=None,
                    help="observation layout; 'raw' = 2024 lane counts, "
-                        "'raw_phase_elapsed' = AUG18, 'fraction_total_phase_elapsed' = current")
+                        "'raw_phase_elapsed' = AUG18, 'fraction_total_phase_elapsed' = current, "
+                        "'spec25' = 2026 halting-based 25-dim [0,1] float32")
 
     # --- reward / env-behavior mode knobs ---
     p.add_argument("--reward-mode", type=str, default="throughput_waiting",
@@ -292,7 +294,8 @@ def parse_args():
                         "'waiting' (2024 mean-wait), 'throughput_waiting' (current), "
                         "'waiting+0.5*emission', '1.0*emission+0.2*speed', ... "
                         "components: waiting, waiting_decrease, throughput_waiting, "
-                        "emission, speed")
+                        "emission, speed, halting_norm (2026 primary), "
+                        "pressure_norm (2026 A), waiting_norm (2026 B)")
     p.add_argument("--force-switch-after-max-green",
                    action=argparse.BooleanOptionalAction, default=None,
                    help="force a switch when a phase is held past max_green "
@@ -594,9 +597,9 @@ def train(
     )
     # saving the fully trained model
     model.save(save_path.joinpath("last_timestep.zip"))
-    # write a small pointer file so the orchestrator can find best_model.zip
-    (save_path / "best_model.zip.touch").write_text("eval callback saves best_model.zip here\n")
-    print(f"\nTRAIN DONE. best model: {save_path / 'best_model.zip'}")
+    best = save_path / "best_model.zip"
+    which = best if best.exists() else save_path / "last_timestep.zip"
+    print(f"\nTRAIN DONE. model for sweeps: {which}")
 
 
 if __name__ == "__main__":

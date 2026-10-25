@@ -39,6 +39,30 @@ NUMBER_OF_LANES_TO_OBSERVE = int(TOTAL_NUMBER_OF_LANES / 2)
 # obs-14 vs obs-15 regression can be A/B tested.
 MAX_OBSERVATION_SIZE = NUMBER_OF_LANES_TO_OBSERVE + 3
 
+# ---------------------------------------------------------------------------
+# 2026 spec ("Reward and observation specification"): halting-based 25-dim
+# observation + normalized state-quantity rewards. All magic numbers from the
+# spec are named here.
+# ---------------------------------------------------------------------------
+# approaches in fixed order: W, N, E, S (W = E0_*, N = -E1_*, E = -E2_*, S = -E3_*)
+APPROACH_EDGE_PREFIXES = ("E0", "-E1", "-E2", "-E3")
+# served (green) lanes per action, excluding the always-green index-0 lanes;
+# derived from the signal program at startup and asserted against this table
+EXPECTED_SERVED_LANES = {
+    0: ("-E2_1", "E0_1"),
+    1: ("-E3_1", "-E1_1"),
+    2: ("-E2_2", "E0_2"),
+    3: ("-E3_2", "-E1_2"),
+}
+# observation scaling constants (fixed, no running-statistics normaliser)
+HALTING_OBS_SCALE = 20.0      # per-lane halting count  -> min(x/20, 1)
+PHASE_DEMAND_SCALE = 40.0     # per-phase demand D_a   -> min(D_a/40, 1)
+ARRIVAL_RATE_SCALE = 0.3      # arrival-rate EMA       -> min(x/0.3, 1)
+PHASE_STEPS_CAP = 4           # steps in phase         -> min(x, 4)/4
+# EMA alphas
+N_COUNT_EMA_ALPHA = 0.02      # N_bar_t = 0.98*N_bar_{t-1} + 0.02*N_t
+ARRIVAL_EMA_ALPHA = 0.1       # lambda_bar_a = 0.9*prev + 0.1*lambda_a
+
 
 class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
     connection_index = 0
@@ -117,6 +141,7 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             "raw_phase_elapsed",
             "fraction_total_phase",
             "fraction_total_phase_elapsed",
+            "spec25",
         )
         if obs_mode is None:
             obs_mode = (
@@ -128,23 +153,36 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             raise ValueError(f"obs_mode must be one of {OBS_MODES}, got {obs_mode!r}")
         self.obs_mode = obs_mode
         self.use_elapsed_green = obs_mode in ("raw_phase_elapsed", "fraction_total_phase_elapsed")
-        self.use_phase = obs_mode != "raw"
+        self.use_phase = obs_mode not in ("raw", "spec25")
         self.use_fractions = obs_mode.startswith("fraction")
+        # 2026 spec: 25-dim halting-based observation in [0, 1] (float32)
+        self.is_spec25 = obs_mode == "spec25"
         # kept in sync for any code that still checks it
         self.include_elapsed_green = self.use_elapsed_green
-        self.observation_size = (
-            NUMBER_OF_LANES_TO_OBSERVE
-            + (1 if self.use_fractions else 0)
-            + (1 if self.use_phase else 0)
-            + (1 if self.use_elapsed_green else 0)
+        if self.is_spec25:
+            self.observation_size = 25
+        else:
+            self.observation_size = (
+                NUMBER_OF_LANES_TO_OBSERVE
+                + (1 if self.use_fractions else 0)
+                + (1 if self.use_phase else 0)
+                + (1 if self.use_elapsed_green else 0)
+            )
+        self.observation_space = (
+            gym.spaces.Box(low=0.0, high=1.0, shape=(25,), dtype=numpy.float32)
+            if self.is_spec25
+            else gym.spaces.Box(
+                low=0,
+                high=1000,
+                shape=(int(self.observation_size),),
+                dtype=numpy.float64,
+            )
         )
-        self.observation_space = gym.spaces.Box(
-            low=0,
-            high=1000,
-            shape=(int(self.observation_size),),
-            dtype=numpy.float64,
+        self.state = (
+            numpy.zeros(25, dtype=numpy.float32)
+            if self.is_spec25
+            else numpy.zeros(int(self.observation_size))
         )
-        self.state = numpy.zeros(int(self.observation_size))
         self.render_mode = None
 
         self.total_timesteps = total_timesteps
@@ -174,6 +212,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         #                           (the current composite, pairs w/ curriculum)
         #   emission             -> -mean CO2 emission of present vehicles
         #   speed                -> +mean speed of present vehicles
+        #   halting_norm         -> -H_t / max(1, N_bar_{t-1})    (2026 spec, primary)
+        #   pressure_norm        -> -|P_t| / max(1, N_bar_{t-1})  (2026 spec, comparison A)
+        #   waiting_norm         -> -Wt_t / max(1, N_bar_{t-1})   (2026 spec, comparison B)
         #
         # Components can also be COMBINED with weights in `reward_mode`:
         #   "waiting"                          (single, as before)
@@ -190,6 +231,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             "throughput_waiting",
             "emission",
             "speed",
+            "halting_norm",
+            "pressure_norm",
+            "waiting_norm",
         )
 
         def parse_reward_mode(spec: str):
@@ -228,6 +272,24 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             if force_switch_after_max_green is None
             else force_switch_after_max_green
         )
+
+        # ------------------------------------------------------------------
+        # 2026-spec shared quantities (see "Reward and observation spec"):
+        # all reset to 0 at episode reset (see reset()).
+        # ------------------------------------------------------------------
+        self.n_count_ema: float = 0.0        # N_bar; reward_t uses N_bar_{t-1}
+        self.arrival_ema: list[float] = [0.0] * 4   # lambda_bar per approach W,N,E,S
+        self._arrived_counts: list[int] = [0] * 4   # per-step arrival accumulation
+        self._step_seconds: int = self.min_green    # yellow(if switch)+green
+        self.steps_in_phase: int = 0
+        self.previous_action: int | None = None
+        self._episode_step_count: int = 0
+        self.phase_idx: int = 0
+        self.current_halting: float = 0.0    # H_t (end of step)
+        self.current_count: float = 0.0      # N_t (end of step)
+        # derived from the signal program at first reset (asserted):
+        self.served_lanes: dict[int, set[str]] | None = None
+        self.controlled_link_pairs: list[tuple[str, str]] | None = None
 
         # The lanes are in order as defined in the network file, changing the order tampers with the observation
         # The order is from west, north, east and south
@@ -320,6 +382,30 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         ]
         total = max(sum(lane_counts), 1)
 
+        # 2026 spec: 25-dim halting-based observation, float32, clipped [0, 1]
+        if self.is_spec25:
+            _, lane_haltings = self._lane_stats()
+            obs = numpy.zeros(25, dtype=numpy.float32)
+            # 0-11: per-lane halting count
+            for i, h in enumerate(lane_haltings):
+                obs[i] = min(h / HALTING_OBS_SCALE, 1.0)
+            # 12-15: current phase one-hot
+            if 0 <= self.phase_idx < 4:
+                obs[12 + self.phase_idx] = 1.0
+            # 16: time in phase
+            obs[16] = min(self.steps_in_phase, PHASE_STEPS_CAP) / PHASE_STEPS_CAP
+            # 17-20: per-phase demand D_a over the served lanes of action a
+            for a in range(4):
+                demand = sum(
+                    lane_haltings[self.lanes_to_observe.index(lane)]
+                    for lane in self.served_lanes[a]
+                )
+                obs[17 + a] = min(demand / PHASE_DEMAND_SCALE, 1.0)
+            # 21-24: arrival-rate EMA per approach
+            for a in range(4):
+                obs[21 + a] = min(self.arrival_ema[a] / ARRIVAL_RATE_SCALE, 1.0)
+            return obs
+
         n_lanes = len(self.lanes_to_observe)
         lanes_observation = numpy.zeros(int(self.observation_size))
         i = n_lanes
@@ -394,6 +480,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
                 )
 
                 self.conn.simulationStep()
+                # 2026 spec: arrivals = vehicles inserted during this step,
+                # read after every simulated second
+                self._collect_arrivals()
 
                 delta_yellow_time += 1
 
@@ -407,6 +496,10 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             self.conn.trafficlight.setPhase(junction_with_lights, int(action) * 2)
 
             self.conn.simulationStep()
+            # 2026 spec: arrivals = vehicles inserted during this step,
+            # read after every simulated second
+            self._collect_arrivals()
+
             delta_green_time += 1
 
         # track how long the current green phase has been active
@@ -425,7 +518,35 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         if current_simulation_time > self.total_timesteps:
             truncated = True
 
+        # ------------------------------------------------------------------
+        # 2026-spec shared quantities, sampled at the end of the step and
+        # updated BEFORE the observation is built:
+        #   step_seconds = 10 s yellow (if switched) + 30 s green
+        #   phase_idx    = getPhase("J1") // 2
+        #   steps_in_phase += 1 if action == previous action else = 1
+        #   lambda_hat   = 0.9*prev + 0.1*(arrivals_a / step_seconds)
+        # ------------------------------------------------------------------
+        self._step_seconds = (self.yellow_time if turn_yellow else 0) + self.min_green
+        self.phase_idx = self.conn.trafficlight.getPhase(junction_with_lights) // 2
+        if self.previous_action is not None and int(action) == self.previous_action:
+            self.steps_in_phase += 1
+        else:
+            self.steps_in_phase = 1
+        self.previous_action = int(action)
+        for a in range(4):
+            lam = self._arrived_counts[a] / max(1, self._step_seconds)
+            self.arrival_ema[a] = (
+                ARRIVAL_EMA_ALPHA * lam + (1.0 - ARRIVAL_EMA_ALPHA) * self.arrival_ema[a]
+            )
+        self._arrived_counts = [0] * 4  # fresh accumulation for the next step
+
         self.state = self._build_observation(junction_with_lights)
+
+        # end-of-step state quantities used by the 2026-spec rewards
+        lane_counts, lane_haltings = self._lane_stats()
+        self.current_halting = sum(lane_haltings)   # H_t
+        self.current_count = sum(lane_counts)        # N_t
+        self._last_lane_haltings = lane_haltings
 
         self.last_step_vehicle_count = len(self.vehicle_ids_between_steps)
         self.current_waiting_time = self.calculate_waiting_time()
@@ -471,6 +592,10 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         )
         info["max_grn_duration"] = self.max_green_duration
         info["max_grn_phase_durn"] = self.max_green_duration_per_phase
+        # 2026-spec diagnostics
+        info["halting_count"] = self.current_halting
+        info["total_count"] = self.current_count
+        info["n_count_ema"] = self.n_count_ema
 
         # gridlock / excessive stopping ends the episode early: teach the agent
         # to avoid it with a strong one-off penalty (time-limit truncation is fine)
@@ -482,6 +607,17 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             info["early_truncation"] = False
 
         self.last_waiting_time = self.current_waiting_time  # for calculating difference
+
+        # 2026 spec: N_bar is updated AFTER the step's reward is computed, so
+        # reward_t was normalized by N_bar_{t-1}. N_bar_1 = N_1 (assignment).
+        self._episode_step_count += 1
+        if self._episode_step_count == 1:
+            self.n_count_ema = self.current_count
+        else:
+            self.n_count_ema = (
+                (1.0 - N_COUNT_EMA_ALPHA) * self.n_count_ema
+                + N_COUNT_EMA_ALPHA * self.current_count
+            )
 
         # only clear vehicle ids upto last step after successfully calculating the rewards
         self.step_listener.clear_last_step_vehicle_ids()
@@ -580,6 +716,20 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
 
         self.conn.addStepListener(self.step_listener)
 
+        # 2026 spec: at reset, set the phase to 0 and zero all EMAs/steps
+        self.conn.trafficlight.setPhase("J1", 0)
+        self.phase_idx = 0
+        self.steps_in_phase = 0
+        self.previous_action = None
+        self._episode_step_count = 0
+        self.n_count_ema = 0.0
+        self.arrival_ema = [0.0] * 4
+        self._arrived_counts = [0] * 4
+        # served-lane table + controlled links are derived once per process
+        # (from the signal program) and asserted against the 2026 spec table
+        if self.served_lanes is None:
+            self._derive_signal_layout("J1")
+
         # for reward calculation
         self.last_waiting_time = 0
         self.current_waiting_time = 0
@@ -658,6 +808,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             "throughput_waiting": self.reward_on_throughput_and_waiting,
             "emission": self.reward_on_average_emission,
             "speed": self.reward_on_average_speed,
+            "halting_norm": self.reward_on_halting_norm,
+            "pressure_norm": self.reward_on_pressure_norm,
+            "waiting_norm": self.reward_on_waiting_norm,
         }
         return sum(
             weight * component_fns[name]() for name, weight in self.reward_terms
@@ -739,6 +892,99 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
                 ]
             )
         )
+
+    # ------------------------------------------------------------------
+    # 2026-spec rewards: state quantities at the end of the step, normalized
+    # by N_bar_{t-1} (the slow vehicle-count EMA, updated after the reward).
+    # ------------------------------------------------------------------
+    def reward_on_halting_norm(self) -> float:
+        """Primary: r_t = -H_t / max(1, N_bar_{t-1})."""
+        return -self.current_halting / max(1.0, self.n_count_ema)
+
+    def reward_on_pressure_norm(self) -> float:
+        """Comparison A: r_t = -|P_t| / max(1, N_bar_{t-1}), where
+        P_t = sum over the controlled links of halting(in) - halting(out)."""
+        pressure = 0
+        for inlane, outlane in self.controlled_link_pairs:
+            pressure += (
+                self.conn.lane.getLastStepHaltingNumber(inlane)
+                - self.conn.lane.getLastStepHaltingNumber(outlane)
+            )
+        return -abs(pressure) / max(1.0, self.n_count_ema)
+
+    def reward_on_waiting_norm(self) -> float:
+        """Comparison B: r_t = -Wt_t / max(1, N_bar_{t-1}), where Wt_t sums the
+        CURRENT stopped time (getWaitingTime, never getAccumulatedWaitingTime)
+        of the vehicles currently on LANES_IN."""
+        total = 0.0
+        for lane in self.lanes_to_observe:
+            for veh in self.conn.lane.getLastStepVehicleIDs(lane):
+                total += self.conn.vehicle.getWaitingTime(veh)
+        return -total / max(1.0, self.n_count_ema)
+
+    def _collect_arrivals(self) -> None:
+        """Per simulated second: count vehicles inserted on each approach's
+        first edge (getDepartedIDList + getRoadID, mapped E0->W, -E1->N,
+        -E2->E, -E3->S). Accumulates into self._arrived_counts for the step."""
+        for vid in self.conn.simulation.getDepartedIDList():
+            try:
+                edge = self.conn.vehicle.getRoadID(vid)
+            except Exception:
+                continue  # vehicle already gone (teleport/arrival within the second)
+            for a, prefix in enumerate(APPROACH_EDGE_PREFIXES):
+                if edge.startswith(prefix):
+                    self._arrived_counts[a] += 1
+                    break
+
+    def _lane_stats(self) -> tuple[list[int], list[int]]:
+        """Per-lane (vehicle count, halting count) over LANES_IN, in order."""
+        counts, haltings = [], []
+        for lane in self.lanes_to_observe:
+            counts.append(self.conn.lane.getLastStepVehicleNumber(lane))
+            haltings.append(self.conn.lane.getLastStepHaltingNumber(lane))
+        return counts, haltings
+
+    def _derive_signal_layout(self, junction: str) -> None:
+        """Derive the served-lane table (green lanes per action, excluding the
+        always-green index-0 lanes) from the signal program of `junction`, and
+        assert it matches EXPECTED_SERVED_LANES from the 2026 spec. Also cache
+        the controlled (inLane, outLane) pairs for the pressure reward."""
+        links = self.conn.trafficlight.getControlledLinks(junction)
+        current_program = self.conn.trafficlight.getProgram(junction)
+        logics = self.conn.trafficlight.getAllProgramLogics(junction)
+        logic = next(
+            (l for l in logics if getattr(l, "programID", None) == current_program),
+            logics[0] if logics else None,
+        )
+        if logic is None or len(logic.phases) < 2 * POSSIBLE_TRAFFIC_LIGHT_CONFIGURATION:
+            raise RuntimeError(
+                f"signal program of {junction} does not expose "
+                f"{2 * POSSIBLE_TRAFFIC_LIGHT_CONFIGURATION} phases"
+            )
+
+        served = {}
+        for a in range(POSSIBLE_TRAFFIC_LIGHT_CONFIGURATION):
+            state = logic.phases[2 * a].state  # green phases are the even indices
+            lanes = set()
+            for j, ch in enumerate(state):
+                if ch in ("G", "g") and j < len(links) and links[j]:
+                    for link in links[j]:
+                        inlane = link[0]
+                        if inlane in self.lanes_to_observe and not inlane.endswith("_0"):
+                            lanes.add(inlane)
+            served[a] = lanes
+
+        expected = {a: set(lanes) for a, lanes in EXPECTED_SERVED_LANES.items()}
+        if served != expected:
+            raise AssertionError(
+                f"derived served-lane table {served} does not match the "
+                f"2026 spec table {expected}"
+            )
+        self.served_lanes = served
+
+        self.controlled_link_pairs = [
+            (link[0], link[1]) for entry in links if entry for link in entry
+        ]
 
     def composite_reward(self) -> float:
 

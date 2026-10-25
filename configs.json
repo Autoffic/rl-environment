@@ -70,6 +70,9 @@
     },
     "fraction_total_phase_elapsed": {
       "obs_mode": "fraction_total_phase_elapsed"
+    },
+    "spec25_2026": {
+      "obs_mode": "spec25"
     }
   },
   "reward_variants": {
@@ -130,6 +133,42 @@
       "queue_pressure_penalty": 0,
       "early_truncation_penalty": 0,
       "reward_clip": 0
+    },
+    "halting_norm_2026": {
+      "reward_mode": "halting_norm",
+      "forced_switch_penalty": 0,
+      "switch_penalty": 0,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0,
+      "min_green": 30,
+      "yellow_time": 10
+    },
+    "pressure_norm_2026": {
+      "reward_mode": "pressure_norm",
+      "forced_switch_penalty": 0,
+      "switch_penalty": 0,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0,
+      "min_green": 30,
+      "yellow_time": 10
+    },
+    "waiting_norm_2026": {
+      "reward_mode": "waiting_norm",
+      "forced_switch_penalty": 0,
+      "switch_penalty": 0,
+      "anti_starvation_threshold": 60,
+      "anti_starvation_penalty": 0,
+      "queue_pressure_penalty": 0,
+      "early_truncation_penalty": 0,
+      "reward_clip": 0,
+      "min_green": 30,
+      "yellow_time": 10
     }
   },
   "env_variants": {
@@ -184,6 +223,23 @@
         "reward_clip": 200,
         "obs_mode": "fraction_total_phase_elapsed",
         "curriculum": false
+      }
+    },
+    {
+      "name": "spec25_halting_probe",
+      "overrides": {
+        "obs_mode": "spec25",
+        "reward_mode": "halting_norm",
+        "curriculum": false,
+        "forced_switch_penalty": 0,
+        "switch_penalty": 0,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 0,
+        "min_green": 30,
+        "yellow_time": 10
       }
     }
   ],

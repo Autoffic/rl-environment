@@ -212,6 +212,8 @@ def obs_mode_to_layout(knobs: dict) -> str:
     if mode is None:
         mode = ("fraction_total_phase_elapsed" if knobs.get("include_elapsed_green")
                 else "fraction_total_phase")
+    if mode == "spec25":
+        return "spec25"
     if mode.startswith("fraction"):
         return "v2026_09"
     return "v2026_08"  # raw* layouts (raw 12-dim models ignore the layout anyway)

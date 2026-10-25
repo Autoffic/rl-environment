@@ -375,3 +375,44 @@ pick weights to balance - e.g. 0.005-0.01 for emission. reward_clip still
 bounds the total. Presets added to configs.json: `emission_speed_weighted`
 (0.01*emission+0.3*speed), `waiting_emission_mix` (waiting+0.005*emission);
 `emission_speed_weighted_probe` extra experiment is runnable as-is.
+
+---
+
+## 12. 2026 spec: halting-based 25-dim observation + normalized state-quantity rewards (2026-10-25)
+
+Implements "Reward and observation specification" as new A/B-able knobs.
+
+**Observation `obs_mode="spec25"`** (25 dims, float32, clipped [0,1], fixed
+scaling only): 0-11 per-lane halting min(x/20,1); 12-15 phase one-hot;
+16 steps-in-phase min(x,4)/4; 17-20 per-phase demand over served lanes
+min(D_a/40,1); 21-24 arrival-rate EMA min(x/0.3,1). Named constants:
+HALTING_OBS_SCALE=20, PHASE_DEMAND_SCALE=40, ARRIVAL_RATE_SCALE=0.3,
+PHASE_STEPS_CAP=4. At reset: phase 0, steps_in_phase 0, all EMAs 0.
+
+**Rewards** (exactly one state quantity per step, never a difference over a
+changing vehicle set; denominator N_bar_{t-1} fixed before the action):
+- `halting_norm` (primary): r = -H_t / max(1, N_bar_{t-1})
+- `pressure_norm` (A): r = -|P_t| / max(1, N_bar_{t-1}), P over 12 controlled links
+- `waiting_norm` (B): r = -Wt_t / max(1, N_bar_{t-1}), getWaitingTime (NOT accumulated)
+
+Shared quantities: H_t, N_t, N_bar (0.98/0.02 EMA, N_bar_1 = N_1, updated
+AFTER the reward), arrivals per approach from getDepartedIDList after every
+simulated second (E0->W, -E1->N, -E2->E, -E3->S), lambda_hat (0.9/0.1 EMA,
+updated BEFORE the observation), steps_in_phase (action == previous ? +1 : 1).
+
+Served-lane table is DERIVED from the J1 signal program at first reset and
+asserted against the spec table ({0:[-E2_1,E0_1], 1:[-E3_1,-E1_1],
+2:[-E2_2,E0_2], 3:[-E3_2,-E1_2]}). Verified: 12 controlled links.
+
+**Inference**: traffic.py OBS_LAYOUT gains "spec25" (mirrored obs builder +
+arrival EMA + steps-in-phase tracking, phase 0 start); sweep.py accepts
+`model@spec25`; run_auto_tuning maps obs_mode spec25 -> @spec25 automatically.
+
+**Presets**: obs `spec25_2026`; rewards `halting_norm_2026`, `pressure_norm_2026`,
+`waiting_norm_2026` (penalties 0, no clip, 10s yellow + 30s green per spec);
+runnable extra `spec25_halting_probe`. Old emission/speed/throughput modes
+remain selectable for A/B (the spec's "remove" applies within the new model).
+
+Verified live: derived table == spec, obs float32 (25,) in [0,1], N_bar EMA +
+steps_in_phase correct over hold/switch sequences, all 3 rewards dispatch,
+tiny train (spec25+halting_norm) -> sweep through traffic.py @spec25 OK.
