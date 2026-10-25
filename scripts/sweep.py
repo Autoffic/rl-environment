@@ -1,15 +1,14 @@
-"""Sweep: no-RL (fixed cycle) vs RL models across the test route grid.
-
-For every (regime, density) route, simulate with:
-  - no-RL  (SUMO's auto-rotating fixed cycle)
-  - RL-2026 (current best new model)
-  - RL-2024 (known 2024 baseline)
-and record mean waiting time per action. Then plot:
-  row 1: mean waiting vs density
-  row 2: RL/no-RL ratio (1.0 = parity, <1 = RL better)
+"""Sweep: compare no-RL (round-robin/fixed cycle) against one or more RL models.
 
 Usage:
-  python scripts/sweep.py [--horizon 2000] [--out <dir>]
+  # Compare a single RL model against no-RL
+  python scripts/sweep.py --model models/<run>/best_model.zip
+
+  # Compare multiple RL models against no-RL
+  python scripts/sweep.py --model models/run1/best_model.zip --model models/run2/best_model.zip
+
+  # Or use custom labels
+  python scripts/sweep.py --controller no_rl=none --controller rl_a=./models/a/best_model.zip --controller rl_b=./models/b/best_model.zip
 """
 import csv
 import os
@@ -33,14 +32,6 @@ import matplotlib.pyplot as plt
 
 ROOT = pathlib.Path(__file__).parents[1]
 LOGGING_OUTPUT = ROOT / "logging_outputs"
-MODELS_PATH = ROOT / "models"
-
-NEW_MODEL = str(
-    (MODELS_PATH / "2026-09-19 20_58_34.563767-TrafficIntersection-TripleLaneGUI-ppo" / "best_model.zip").resolve()
-)
-OLD_MODEL = str(
-    (MODELS_PATH / "2024-08-05 21_20_54.921009-TrafficIntersection-TripleLaneGUI-ppo" / "best_model.zip").resolve()
-)
 
 REGIMES = ["uniform", "optimal", "very_optimal"]
 DENSITIES = [0.1, 0.2, 0.4]
@@ -48,10 +39,9 @@ DENSITIES = [0.1, 0.2, 0.4]
 HORIZON = 2000
 
 
-def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON, obs_layout="v2026_09"):
+def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON):
     import traffic as tr
 
-    tr.OBS_LAYOUT = obs_layout
     tr.LOG_TO_FILE = True
     tr.LOG_WAITING_TIME = True
     tr.use_gui = False
@@ -87,29 +77,8 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON, obs_layou
         if csv_path.exists():
             csv_path.unlink()
 
-    max_green, switches = None, None
-    green_path = LOGGING_OUTPUT / f"log-output-{prefix}-{uid}.green-duration.csv"
-    try:
-        with open(green_path) as fh:
-            r = csv.reader(fh)
-            next(r)
-            max_green = [0.0] * 4
-            switches = [0] * 4
-            for row in r:
-                if row:
-                    p = int(row[0])
-                    max_green[p] = float(row[1])
-                    switches[p] = int(row[2])
-    except FileNotFoundError:
-        print(f"  !! missing green-duration output for {tag} ({prefix})")
-    finally:
-        if green_path.exists():
-            green_path.unlink()
-
     return {
         "wait": (sum(waits) / len(waits)) if waits else None,
-        "max_green": max_green,
-        "switches": switches,
     }
 
 
@@ -117,21 +86,22 @@ def parse_args():
     import argparse
 
     p = argparse.ArgumentParser(
-        description="Sweep no-RL vs RL models across the test route grid."
+        description="Sweep no-RL vs one or more RL models across the test route grid."
     )
     p.add_argument("--horizon", type=int, default=HORIZON)
     p.add_argument("--out", type=pathlib.Path, default=ROOT / "sweep_results")
     p.add_argument(
-        "--new-model",
-        type=str,
-        default=NEW_MODEL,
-        help="path to the model used as the rl_2026 column",
+        "--controller",
+        action="append",
+        default=[],
+        help="key=value pair where value is 'none' for no-RL/round-robin, or path to model .zip",
     )
     p.add_argument(
-        "--obs-layout",
-        choices=["v2026_08", "v2026_09"],
-        default="v2026_09",
-        help="observation encoding expected by --new-model",
+        "--model",
+        type=str,
+        action="append",
+        default=[],
+        help="path to RL model .zip (labelled rl_1, rl_2, ...)",
     )
     return p.parse_args()
 
@@ -145,11 +115,29 @@ def main():
     import traffic as tr  # ensure module importable once for env registration
     del tr
 
-    print(f"new model: {args.new_model}")
-    print(f"old model: {OLD_MODEL}")
-    print(f"horizon:   {horizon}")
-    print(f"obs layout:{args.obs_layout}")
-    print(f"output:    {out_dir}", flush=True)
+    controllers = {}
+    for c in args.controller:
+        if "=" not in c:
+            continue
+        k, v = c.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if v.lower() in ("none", "rr", "round_robin", "no_rl", "norrl", "fixed", "default"):
+            controllers[k] = {"type": "none", "path": None}
+        else:
+            controllers[k] = {"type": "rl", "path": str(pathlib.Path(v).resolve())}
+
+    for i, m in enumerate(args.model):
+        name = f"rl_{i + 1}" if len(args.model) > 1 else "rl"
+        controllers[name] = {"type": "rl", "path": str(pathlib.Path(m).resolve())}
+
+    if not controllers:
+        controllers["no_rl"] = {"type": "none", "path": None}
+
+    controller_names = list(controllers.keys())
+    print('controllers:', {k: v['type'] + (':' + v['path'] if v['path'] else '') for k, v in controllers.items()})
+    print(f"horizon:     {horizon}")
+    print(f"output:      {out_dir}", flush=True)
 
     results = {}
     for regime in REGIMES:
@@ -157,112 +145,83 @@ def main():
         for density in DENSITIES:
             route = ROOT / "sumo-files" / "test-routes" / f"{regime}-{density}.rou.xml"
             print(f"[{regime} {density}]", flush=True)
-            rl_new = run_one(
-                f"new-{regime}-{density}",
-                True,
-                route,
-                args.new_model,
-                horizon,
-                args.obs_layout,
-            )
-            rl_old = run_one(f"old-{regime}-{density}", True, route, OLD_MODEL, horizon)
-            norl = run_one(f"norl-{regime}-{density}", False, route, None, horizon)
-            results[regime][density] = {"no_rl": norl, "rl_2026": rl_new, "rl_2024": rl_old}
-            fmt = lambda d: f"{d['wait']:.1f}" if d and d["wait"] is not None else "NA"
-            mg = lambda d: max(d["max_green"]) if d and d["max_green"] else "NA"
-            print(
-                f"    no_rl={fmt(norl)}  rl_2026={fmt(rl_new)}  rl_2024={fmt(rl_old)}"
-                f"  | maxg no={mg(norl)} 26={mg(rl_new)} 24={mg(rl_old)}",
-                flush=True,
-            )
+            results[regime][density] = {}
+            for cname in controller_names:
+                cinfo = controllers[cname]
+                if cinfo["type"] == "none":
+                    res = run_one(f"{cname}-{regime}-{density}", False, route, None, horizon)
+                else:
+                    res = run_one(f"{cname}-{regime}-{density}", True, route, cinfo["path"], horizon)
+                results[regime][density][cname] = res
+                fmt = lambda d: f"{d['wait']:.1f}" if d and d["wait"] is not None else "NA"
+                print(f"    {cname}={fmt(res)}", flush=True)
 
-    # dump csv
+    base = controller_names[0]
     with open(out_dir / "results.csv", "w") as f:
         w = csv.writer(f)
-        w.writerow(["regime", "density", "no_rl", "rl_2026", "rl_2024", "ratio_2026", "ratio_2024"])
+        header = ["regime", "density"] + controller_names
+        for cname in controller_names:
+            if cname != base:
+                header.append(f"ratio_{cname}/{base}")
+        w.writerow(header)
         for regime in REGIMES:
             for density in DENSITIES:
                 r = results[regime][density]
-                norl_w = r["no_rl"]["wait"] if r["no_rl"] else None
-                new_w = r["rl_2026"]["wait"] if r["rl_2026"] else None
-                old_w = r["rl_2024"]["wait"] if r["rl_2024"] else None
-                w.writerow([
-                    regime, density, norl_w, new_w, old_w,
-                    f"{new_w / norl_w:.3f}" if (norl_w and new_w) else "",
-                    f"{old_w / norl_w:.3f}" if (norl_w and old_w) else "",
-                ])
+                row = [regime, density]
+                for cname in controller_names:
+                    row.append(r[cname]["wait"] if r.get(cname) and r[cname]["wait"] is not None else "")
+                base_w = r[base]["wait"] if r.get(base) and r[base]["wait"] is not None else None
+                for cname in controller_names:
+                    if cname == base:
+                        continue
+                    cw = r[cname]["wait"] if r.get(cname) and r[cname]["wait"] is not None else None
+                    if base_w and cw:
+                        row.append(f"{cw / base_w:.3f}")
+                    else:
+                        row.append("")
+                w.writerow(row)
 
-    # per-phase max green duration + switch counts (deep-dive data)
-    with open(out_dir / "green_duration.csv", "w") as f:
-        w = csv.writer(f)
-        w.writerow(["regime", "density", "model", "phase", "max_green", "switch_count"])
-        for regime in REGIMES:
-            for density in DENSITIES:
-                r = results[regime][density]
-                for key in ["no_rl", "rl_2026", "rl_2024"]:
-                    d = r[key]
-                    for p in range(4):
-                        w.writerow([
-                            regime, density, key, p,
-                            d["max_green"][p] if d and d["max_green"] else "",
-                            d["switches"][p] if d and d["switches"] else "",
-                        ])
-
-    # plot
-    colors = {"no_rl": "black", "rl_2026": "tab:red", "rl_2024": "tab:blue"}
-    fig, axes = plt.subplots(3, 3, figsize=(15, 12))
+    colors = ["black", "tab:red", "tab:blue", "tab:green", "tab:orange", "tab:purple", "tab:brown"]
+    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
     for i, regime in enumerate(REGIMES):
         ax = axes[0][i]
         ax.set_title(f"{regime}")
-        for key, color in colors.items():
+        for ci, cname in enumerate(controller_names):
             xs, ys = [], []
             for d in DENSITIES:
-                r = results[regime][d][key]
-                if r and r["wait"] is not None:
+                res = results[regime][d].get(cname)
+                if res and res["wait"] is not None:
                     xs.append(d)
-                    ys.append(r["wait"])
-            ax.plot(xs, ys, "o-", color=color, label=key)
+                    ys.append(res["wait"])
+            ax.plot(xs, ys, "o-", color=colors[ci % len(colors)], label=cname)
         ax.set_xlabel("density (veh/s)")
         ax.set_ylabel("mean wait/action")
-        ax.legend()
+        ax.legend(fontsize=8)
 
         ax = axes[1][i]
         ax.axhline(1.0, color="gray", ls="--", lw=1)
-        for key, color in [("rl_2026", "tab:red"), ("rl_2024", "tab:blue")]:
+        for ci, cname in enumerate(controller_names):
+            if cname == base:
+                continue
             xs, ys = [], []
             for d in DENSITIES:
                 r = results[regime][d]
-                norl_w = r["no_rl"]["wait"] if r["no_rl"] else None
-                rl_w = r[key]["wait"] if r[key] else None
-                if norl_w and rl_w:
+                bw = r[base]["wait"] if r.get(base) and r[base]["wait"] is not None else None
+                cw = r[cname]["wait"] if r.get(cname) and r[cname]["wait"] is not None else None
+                if bw and cw:
                     xs.append(d)
-                    ys.append(rl_w / norl_w)
-            ax.plot(xs, ys, "o-", color=color, label=f"{key}/no_rl")
-        ax.axhline(0.75, color="green", ls=":", lw=1)
+                    ys.append(cw / bw)
+            ax.plot(xs, ys, "o-", color=colors[ci % len(colors)], label=f"{cname}/{base}")
         ax.set_xlabel("density (veh/s)")
-        ax.set_ylabel("RL / no-RL ratio")
+        ax.set_ylabel(f"ratio / {base}")
         ax.set_ylim(0, None)
-        ax.legend()
+        ax.legend(fontsize=8)
 
-        ax = axes[2][i]
-        ax.set_title(f"{regime} — max green duration")
-        for key, color in colors.items():
-            xs, ys = [], []
-            for d in DENSITIES:
-                r = results[regime][d][key]
-                if r and r["max_green"]:
-                    xs.append(d)
-                    ys.append(max(r["max_green"]))
-            ax.plot(xs, ys, "o-", color=color, label=key)
-        ax.axhline(30, color="gray", ls="--", lw=1)
-        ax.set_xlabel("density (veh/s)")
-        ax.set_ylabel("max green (s)")
-        ax.legend()
-    fig.suptitle(f"Sweep horizon={horizon}s — mean waiting per action & max green duration")
+    fig.suptitle(f"Sweep horizon={horizon}s — mean waiting per action")
     fig.tight_layout()
     out_png = out_dir / "sweep_plot.png"
     fig.savefig(out_png, dpi=110)
-    print(f"\nwrote {out_dir / 'results.csv'}, {out_dir / 'green_duration.csv'} and {out_png}")
+    print(f"\nwrote {out_dir / 'results.csv'} and {out_png}")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ import signal
 # Training constants
 TRAFFIC_INTERSECTION_TYPE="triple"
 TOTAL_TIMESTEPS_FOR_SUMO=79_000
-TOTAL_TIMESTEPS_FOR_MODEL=10_00_000 # call env.step() this many times
+TOTAL_TIMESTEPS_FOR_MODEL=5_00_000 # call env.step() this many times
 EVAL_TIMESTEPS=1_000
 
 #times

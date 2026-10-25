@@ -410,16 +410,24 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
 
 
 def start_logging(
-    use_rl: bool,
-    log_to_file: bool,
+    use_rl: bool = False,
+    log_to_file: bool = True,
     convert_file_to_csv: bool = False,
     nogui: bool = True,
     unique_identifier: str | int = time.time(),
     log_percentage_vehicle_passing: bool = LOG_PERCENTAGE_VEHICLE_PASSING,
     total_timesteps: int = TOTAL_TIMESTEPS,
     traffic_intersection_type: str = TRAFFIC_INTERSECTION_TYPE,
+    model_path: str | Path = None,
+    route_file_path: str | Path = None,
 ) -> Path | None:
-    global net_file, route_file, sumocfg_file, additional_file_rl, additional_file_no_rl, logging_output_folder
+    global net_file, route_file, sumocfg_file, additional_file_rl, additional_file_no_rl, logging_output_folder, TOTAL_TIMESTEPS, model
+    # Apply supplied route file path if provided
+    if route_file_path is not None:
+        route_file = str(route_file_path)
+
+    # Override the global simulation length with the requested horizon
+    TOTAL_TIMESTEPS = total_timesteps
 
     if log_to_file and log_percentage_vehicle_passing:
         output_file = (
@@ -493,6 +501,14 @@ def start_logging(
             ],
             label=connection_label,
         )
+
+    if use_rl:
+        if model_path is not None:
+            try:
+                global model
+                model = PPO.load(str(model_path))
+            except Exception:
+                pass
 
     run(use_rl=use_rl, connection_label=connection_label, unique_identifier=unique_identifier)
 
