@@ -258,6 +258,108 @@
         "sumo_horizon": 20000,
         "force_switch_after_max_green": false
       }
+    },
+    {
+      "name": "champ_queue_pressure",
+      "overrides": {
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0.2,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "obs_mode": "raw"
+      }
+    },
+    {
+      "name": "champ_pressure_norm",
+      "overrides": {
+        "reward_mode": "pressure_norm",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 0,
+        "switch_penalty": 0,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 0,
+        "obs_mode": "raw"
+      }
+    },
+    {
+      "name": "champ_waiting_norm",
+      "overrides": {
+        "reward_mode": "waiting_norm",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 0,
+        "switch_penalty": 0,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 0,
+        "obs_mode": "raw"
+      }
+    },
+    {
+      "name": "champ_raw_phase",
+      "overrides": {
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "obs_mode": "raw_phase"
+      }
+    },
+    {
+      "name": "champ_forced_switch_on",
+      "overrides": {
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": true,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "obs_mode": "raw"
+      }
+    },
+    {
+      "name": "fraction14_retry",
+      "overrides": {
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "obs_mode": "fraction_total_phase"
+      }
     }
   ],
   "sweep": {
