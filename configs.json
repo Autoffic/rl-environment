@@ -241,6 +241,23 @@
         "min_green": 30,
         "yellow_time": 10
       }
+    },
+    {
+      "name": "champion_obs_aug18",
+      "overrides": {
+        "obs_mode": "raw_phase_elapsed",
+        "reward_mode": "throughput_waiting",
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false
+      }
     }
   ],
   "sweep": {
