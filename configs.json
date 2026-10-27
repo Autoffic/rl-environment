@@ -392,7 +392,8 @@
         "anti_starvation_penalty": 0.25,
         "queue_pressure_penalty": 0,
         "early_truncation_penalty": 0,
-        "reward_clip": 200
+        "reward_clip": 200,
+        "train_timesteps": 1000000
       }
     },
     {
