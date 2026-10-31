@@ -121,13 +121,20 @@ def build_experiments(cfg: dict) -> list[dict]:
 def merged_knobs(cfg: dict, exp: dict) -> dict:
     knobs = dict(cfg["defaults"])
     knobs.update(exp["overrides"])
-    # run-shape knobs live at top level
+    # run-shape knobs: experiment overrides win, run section is the fallback
     run = cfg["run"]
-    knobs["total_timesteps"] = knobs.pop("train_timesteps", run["train_timesteps"])
-    knobs["sumo_horizon"] = run.get("sumo_horizon", 20000)
-    knobs["eval_timesteps"] = run.get("eval_timesteps", 1000)
-    knobs["eval_episodes"] = run.get("eval_episodes", 20)
-    knobs["base_seed"] = run.get("seed")
+    if "train_timesteps" in knobs:
+        knobs["total_timesteps"] = knobs.pop("train_timesteps")
+    else:
+        knobs["total_timesteps"] = run["train_timesteps"]
+    if "sumo_horizon" not in knobs:
+        knobs["sumo_horizon"] = run.get("sumo_horizon", 20000)
+    if "eval_timesteps" not in knobs:
+        knobs["eval_timesteps"] = run.get("eval_timesteps", 1000)
+    if "eval_episodes" not in knobs:
+        knobs["eval_episodes"] = run.get("eval_episodes", 20)
+    if "base_seed" not in knobs:
+        knobs["base_seed"] = run.get("seed")
     return knobs
 
 

@@ -480,6 +480,76 @@
         "early_truncation_penalty": 0,
         "reward_clip": 200
       }
+    },
+    {
+      "name": "spec25_throughput_qp",
+      "overrides": {
+        "obs_mode": "spec25",
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0.2,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200
+      }
+    },
+    {
+      "name": "spec25_throughput_seed43",
+      "overrides": {
+        "obs_mode": "spec25",
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "base_seed": 43
+      }
+    },
+    {
+      "name": "spec25_throughput_250k",
+      "overrides": {
+        "obs_mode": "spec25",
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": false,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200,
+        "train_timesteps": 250000
+      }
+    },
+    {
+      "name": "spec25_throughput_fs_on",
+      "overrides": {
+        "obs_mode": "spec25",
+        "reward_mode": "throughput_waiting",
+        "curriculum": true,
+        "sumo_horizon": 20000,
+        "force_switch_after_max_green": true,
+        "forced_switch_penalty": 1,
+        "switch_penalty": 15,
+        "anti_starvation_threshold": 60,
+        "anti_starvation_penalty": 0.25,
+        "queue_pressure_penalty": 0,
+        "early_truncation_penalty": 0,
+        "reward_clip": 200
+      }
     }
   ],
   "sweep": {
