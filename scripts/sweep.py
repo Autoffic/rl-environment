@@ -272,8 +272,9 @@ def main():
         dens = set()
         for regime in regimes:
             for f in args.routes_dir.glob(f"{regime}-*.rou.xml"):
+                stem = f.stem[len(regime) + 1:].removesuffix(".rou")
                 try:
-                    dens.add(float(f.stem[len(regime) + 1:]))
+                    dens.add(float(stem))
                 except ValueError:
                     pass
         if not dens:
