@@ -197,6 +197,12 @@ def parse_args():
         help="default observation encoding for controllers without an explicit @layout",
     )
     p.add_argument(
+        "--routes-dir",
+        type=pathlib.Path,
+        default=ROOT / "sumo-files" / "test-routes",
+        help="directory holding <regime>-<density>.rou.xml files (use a held-out set for validation)",
+    )
+    p.add_argument(
         "--regimes",
         type=str,
         default=",".join(REGIMES),
@@ -267,7 +273,9 @@ def main():
     results = {r: {} for r in regimes}
     for regime in regimes:
         for density in densities:
-            route = ROOT / "sumo-files" / "test-routes" / f"{regime}-{density}.rou.xml"
+            route = args.routes_dir / f"{regime}-{density}.rou.xml"
+            if not route.exists():
+                raise SystemExit(f"missing route file: {route}")
             print(f"[{regime} {density}]", flush=True)
             entry = {}
             for name, model_path, layout in controllers:

@@ -32,14 +32,17 @@ def main():
                    choices=METRICS,
                    help="metric used to sort the leaderboard "
                         "(default: demand-weighted timeLoss over ALL inserted vehicles)")
+    p.add_argument("--baseline", type=pathlib.Path, default=BASELINE)
+    p.add_argument("--models-dir", type=pathlib.Path, default=MODELS_DIR)
+    p.add_argument("--out", type=pathlib.Path, default=None)
     args = p.parse_args()
 
-    base = read_summary(BASELINE)
+    base = read_summary(args.baseline)
     norl = base["no_rl"]
     rl2024 = base.get("rl_2024", {})
 
     rows = []
-    for model_dir in sorted(MODELS_DIR.iterdir()):
+    for model_dir in sorted(args.models_dir.iterdir()):
         summary = model_dir / "metrics_summary.csv"
         if not summary.exists():
             continue
@@ -73,7 +76,7 @@ def main():
 
     rows.sort(key=lambda r: float(r[f"ratio_{args.metric}"] or 9e9))
 
-    out = MODELS_DIR / "leaderboard.csv"
+    out = args.out if args.out is not None else args.models_dir / "leaderboard.csv"
     if rows:
         with open(out, "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))

@@ -61,13 +61,16 @@ VTYPES = """\
 """
 
 
-def generate_test_routes(horizon: int = HORIZON, seed: int = 42) -> list[pathlib.Path]:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def generate_test_routes(horizon: int = HORIZON, seed: int = 42,
+                         densities: list[float] | None = None,
+                         out_dir: pathlib.Path | None = None) -> list[pathlib.Path]:
+    out = out_dir if out_dir is not None else OUTPUT_DIR
+    out.mkdir(parents=True, exist_ok=True)
     paths = []
     random.seed(seed)
     for regime, weights in REGIMES.items():
-        for density in DENSITIES:
-            path = OUTPUT_DIR / f"{regime}-{density}.rou.xml"
+        for density in (densities if densities is not None else DENSITIES):
+            path = out / f"{regime}-{density}.rou.xml"
             _write_route(path, weights, density, horizon)
             paths.append(path)
     return paths
@@ -96,6 +99,12 @@ def _write_route(path: pathlib.Path, weights: list[float], density: float, horiz
 
 
 if __name__ == "__main__":
-    generated = generate_test_routes()
-    for p in generated:
-        print(p)
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("--densities", type=str, default=",".join(str(d) for d in DENSITIES))
+    p.add_argument("--out-dir", type=pathlib.Path, default=None)
+    args = p.parse_args()
+    dens = [float(d) for d in args.densities.split(",") if d.strip()]
+    generated = generate_test_routes(densities=dens, out_dir=args.out_dir)
+    for pth in generated:
+        print(pth)

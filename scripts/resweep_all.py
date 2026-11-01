@@ -63,38 +63,55 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--horizon", type=int, default=2000)
     p.add_argument("--skip-baseline", action="store_true")
+    p.add_argument("--only", type=str, default="",
+                   help="comma-separated experiment names; for names with "
+                        "multiple master-CSV rows the LATEST row (newest "
+                        "checkpoint) is used")
+    p.add_argument("--routes-dir", type=pathlib.Path,
+                   default=ROOT / "sumo-files" / "test-routes")
+    p.add_argument("--baseline-dir", type=pathlib.Path, default=BASELINE_DIR)
+    p.add_argument("--models-dir", type=pathlib.Path, default=MODELS_DIR)
     args = p.parse_args()
 
-    jobs, seen = [], set()
+    only = {n.strip() for n in args.only.split(",") if n.strip()} or None
+
+    jobs = []
+    latest = {}
     for r in csv.DictReader(open(MASTER)):
         model = (r.get("trained_model") or "").strip()
-        if not model:
+        name = r.get("experiment", "")
+        if not model or (only and name not in only):
             continue
+        latest[name] = model  # rows are chronological -> last row wins
+    for name, model in latest.items():
         model_path = ROOT / model
-        if not model_path.exists() or str(model_path) in seen:
+        if not model_path.exists():
+            print(f"!! model missing for {name}: {model}")
             continue
-        seen.add(str(model_path))
-        jobs.append((r["experiment"], model_path))
-    print(f"{len(jobs)} unique trained models to re-sweep (horizon={args.horizon})")
+        jobs.append((name, model_path))
+    print(f"{len(jobs)} trained models to re-sweep (horizon={args.horizon}, "
+          f"routes={args.routes_dir.name})")
 
     if not args.skip_baseline:
         print("\n=== baseline sweep (no_rl + rl_2024) ===")
         run([sys.executable, "scripts/sweep.py",
-             "--horizon", args.horizon, "--out", BASELINE_DIR,
+             "--horizon", args.horizon, "--out", args.baseline_dir,
+             "--routes-dir", args.routes_dir,
              "--controller", "no_rl=none",
              "--controller", f"rl_2024={RL_2024}"],
-            BASELINE_DIR)
+            args.baseline_dir)
 
     failed = []
     for i, (name, model_path) in enumerate(jobs, 1):
         layout = layout_for(model_path)
-        out_dir = MODELS_DIR / f"{name}__{model_path.parent.name}"
+        out_dir = args.models_dir / f"{name}__{model_path.parent.name}"
         if (out_dir / "metrics_summary.csv").exists():
             print(f"\n[{i}/{len(jobs)}] {name} -> already done, skipping")
             continue
         print(f"\n[{i}/{len(jobs)}] {name}  layout={layout}")
         ok = run([sys.executable, "scripts/sweep.py",
                   "--horizon", args.horizon, "--out", out_dir,
+                  "--routes-dir", args.routes_dir,
                   "--controller", f"rl_trained={model_path}@{layout}"],
                  out_dir)
         if not ok:
