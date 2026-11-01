@@ -1,0 +1,9 @@
+experiment,model_dir,completed,wait_mean,ratio_wait_mean,tl_mean,ratio_tl_mean,tl_comp_mean,ratio_tl_comp_mean,tw_mean,ratio_tw_mean,wait_demand_weighted,ratio_wait_demand_weighted,tl_demand_weighted,ratio_tl_demand_weighted,rl2024_ratio_tl_mean,rl2024_ratio_tl_demand_weighted
+champ_raw_phase,2026-10-27 03_20_47.301198-TrafficIntersection-TripleLaneGUI-ppo-champ_raw_phase,9500,638.26,0.798,43.98,0.848,43.98,0.848,30.50,0.818,851.73,0.738,45.69,0.805,0.862,0.810
+champ_queue_pressure,2026-10-26 22_03_56.907696-TrafficIntersection-TripleLaneGUI-ppo-champ_queue_pressure,9500,632.94,0.791,44.03,0.849,44.03,0.849,30.54,0.819,843.78,0.731,45.77,0.806,0.862,0.810
+champ_rp_qp,2026-10-27 11_05_30.557207-TrafficIntersection-TripleLaneGUI-ppo-champ_rp_qp,9500,639.23,0.799,44.36,0.855,44.36,0.855,30.83,0.827,847.37,0.734,45.80,0.807,0.862,0.810
+obs_raw_2024_rew_throughput_current_env_curriculum,2026-10-26 07_08_37.770707-TrafficIntersection-TripleLaneGUI-ppo-obs_raw_2024_rew_throughput_current_env_curriculum,9500,650.85,0.814,44.64,0.861,44.64,0.861,31.15,0.835,865.60,0.750,46.11,0.812,0.862,0.810
+champion_seed43,2026-10-27 19_15_02.075606-TrafficIntersection-TripleLaneGUI-ppo-champion_seed43,9500,651.14,0.814,44.15,0.851,44.15,0.851,30.68,0.822,870.85,0.755,46.22,0.814,0.862,0.810
+spec25_throughput,2026-10-27 21_10_58.941302-TrafficIntersection-TripleLaneGUI-ppo-spec25_throughput,9500,642.87,0.804,44.96,0.867,44.96,0.867,31.36,0.841,863.95,0.749,46.64,0.822,0.862,0.810
+spec25_throughput_seed43,2026-10-31 19_36_15.955007-TrafficIntersection-TripleLaneGUI-ppo-spec25_throughput_seed43,9500,643.35,0.804,45.31,0.874,45.31,0.874,31.74,0.851,862.70,0.747,46.67,0.822,0.862,0.810
+spec25_throughput_fs_on,2026-10-31 22_07_16.727702-TrafficIntersection-TripleLaneGUI-ppo-spec25_throughput_fs_on,9500,644.86,0.806,44.67,0.861,44.67,0.861,31.06,0.833,867.59,0.752,46.76,0.824,0.862,0.810
