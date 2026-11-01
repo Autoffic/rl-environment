@@ -642,6 +642,15 @@ def start_logging(
         f"rl-{unique_identifier}" if use_rl else f"norl-{unique_identifier}"
     )
 
+    # per-run tripinfo file: per-vehicle timeLoss/waitingTime for completed
+    # trips -> the flow-based metrics (mean delay per vehicle, throughput).
+    # write-unfinished also records vehicles still en route at horizon end
+    # (arrival="-1") so gridlock can't hide behind fewer completed trips.
+    tripinfo_file = Path(
+        str(logging_output_folder)
+        + f"/log-output-{'rl' if use_rl else 'no-rl'}-{unique_identifier}.tripinfo.xml"
+    ).resolve().__str__()
+
     # this is the normal way of using traci. sumo is started as a
     # subprocess and then the python script connects and runs
     if log_to_file and log_percentage_vehicle_passing:
@@ -654,6 +663,9 @@ def start_logging(
                 str(route_file),
                 "--time-to-teleport",
                 time_to_teleport,
+                "--tripinfo-output",
+                tripinfo_file,
+                "--tripinfo-output.write-unfinished",
                 "-a",
                 str(additional_file_rl if use_rl else additional_file_no_rl),
             ],
@@ -669,6 +681,9 @@ def start_logging(
                 str(route_file),
                 "--time-to-teleport",
                 time_to_teleport,
+                "--tripinfo-output",
+                tripinfo_file,
+                "--tripinfo-output.write-unfinished",
             ],
             label=connection_label,
         )

@@ -48,6 +48,42 @@ DENSITIES = [0.1, 0.2, 0.4]
 HORIZON = 2000
 
 
+def parse_tripinfo(path):
+    """Parse a SUMO tripinfo XML (written with write-unfinished).
+
+    Returns (tl_all, tw_all, tl_comp, tw_comp, dur_comp, completed, inserted):
+      tl_all / tw_all  - mean timeLoss / waitingTime over ALL inserted vehicles
+                         (unfinished included -> cheat-proof, no survivorship)
+      tl_comp / tw_comp / dur_comp - means over completed trips only
+      completed / inserted         - throughput counts
+    """
+    import xml.etree.ElementTree as ET
+
+    tl_all, tw_all = [], []
+    tl_c, tw_c, dur_c = [], [], []
+    try:
+        tree = ET.parse(path)
+    except (FileNotFoundError, ET.ParseError):
+        return None, None, None, None, None, 0, 0
+    inserted = completed = 0
+    for trip in tree.getroot().iter("tripinfo"):
+        tl = float(trip.get("timeLoss", 0.0))
+        tw = float(trip.get("waitingTime", 0.0))
+        tl_all.append(tl)
+        tw_all.append(tw)
+        inserted += 1
+        if trip.get("arrival") != "-1":
+            completed += 1
+            tl_c.append(tl)
+            tw_c.append(tw)
+            dur_c.append(float(trip.get("duration", 0.0)))
+    if inserted == 0:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0
+    mean = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    return (mean(tl_all), mean(tw_all), mean(tl_c), mean(tw_c),
+            mean(dur_c), completed, inserted)
+
+
 def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON, obs_layout="v2026_09"):
     import traffic as tr
 
@@ -106,10 +142,25 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON, obs_layou
         if green_path.exists():
             green_path.unlink()
 
+    # flow-based metrics from tripinfo (per-vehicle, survivorship-free)
+    tl_all, tw_all, tl_c, tw_c, dur_c, completed, inserted = parse_tripinfo(
+        LOGGING_OUTPUT / f"log-output-{prefix}-{uid}.tripinfo.xml"
+    )
+    tripinfo_path = LOGGING_OUTPUT / f"log-output-{prefix}-{uid}.tripinfo.xml"
+    if tripinfo_path.exists():
+        tripinfo_path.unlink()
+
     return {
         "wait": (sum(waits) / len(waits)) if waits else None,
         "max_green": max_green,
         "switches": switches,
+        "tl_mean": tl_all,          # mean timeLoss over ALL inserted vehicles
+        "tw_mean": tw_all,          # mean waitingTime over ALL inserted vehicles
+        "tl_comp_mean": tl_c,       # mean timeLoss, completed trips only
+        "tw_comp_mean": tw_c,       # mean waitingTime, completed trips only
+        "dur_mean": dur_c,          # mean travel time, completed trips only
+        "completed": completed,     # throughput: trips finished in horizon
+        "inserted": inserted,       # total vehicles that entered the network
     }
 
 
@@ -271,10 +322,72 @@ def main():
                             d["switches"][p] if d and d["switches"] else "",
                         ])
 
+    # flow-based metrics: one row per (route, controller)
+    with open(out_dir / "metrics.csv", "w") as f:
+        w = csv.writer(f)
+        w.writerow(["regime", "density", "controller", "wait_mean",
+                    "tl_mean", "tl_comp_mean", "tw_mean", "tw_comp_mean",
+                    "dur_mean", "completed", "inserted"])
+        for regime in regimes:
+            for density in densities:
+                for n in names:
+                    d = results[regime][density].get(n)
+                    if not d:
+                        continue
+                    fmt = lambda k: (f"{d[k]:.2f}" if d.get(k) is not None else "")
+                    w.writerow([
+                        regime, density, n, fmt("wait"),
+                        fmt("tl_mean"), fmt("tl_comp_mean"),
+                        fmt("tw_mean"), fmt("tw_comp_mean"), fmt("dur_mean"),
+                        d.get("completed", ""), d.get("inserted", ""),
+                    ])
+
+    # per-controller summary: unweighted + demand-weighted (by density) means
+    def agg(metric, weighted):
+        out = []
+        for n in names:
+            vals = []
+            for regime in regimes:
+                for density in densities:
+                    d = results[regime][density].get(n)
+                    if d and d.get(metric) is not None:
+                        vals.append((float(density), d[metric]))
+            if not vals:
+                out.append("")
+                continue
+            if weighted:
+                tot_w = sum(w for w, _ in vals)
+                out.append(sum(w * v for w, v in vals) / tot_w)
+            else:
+                out.append(sum(v for _, v in vals) / len(vals))
+        return out
+
+    with open(out_dir / "metrics_summary.csv", "w") as f:
+        w = csv.writer(f)
+        w.writerow(["controller", "wait_mean", "tl_mean", "tl_comp_mean",
+                    "tw_mean", "tw_comp_mean", "dur_mean",
+                    "completed_total", "inserted_total",
+                    "wait_demand_weighted", "tl_demand_weighted"])
+        totals = {
+            n: tuple(sum(results[rg][d][n].get(k, 0) or 0
+                         for rg in regimes for d in densities)
+                     for k in ("completed", "inserted"))
+            for n in names
+        }
+        for i, n in enumerate(names):
+            w.writerow([
+                n,
+                agg("wait", False)[i], agg("tl_mean", False)[i],
+                agg("tl_comp_mean", False)[i], agg("tw_mean", False)[i],
+                agg("tw_comp_mean", False)[i], agg("dur_mean", False)[i],
+                totals[n][0], totals[n][1],
+                agg("wait", True)[i], agg("tl_mean", True)[i],
+            ])
+
     # plot: row 1 waits, row 2 ratio vs base, row 3 max green duration
     palette = ["black", "tab:red", "tab:blue", "tab:green", "tab:orange", "tab:purple", "tab:brown"]
     colors = {n: (palette[i] if i < len(palette) else None) for i, n in enumerate(names)}
-    fig, axes = plt.subplots(3, len(regimes), figsize=(5 * len(regimes), 12), squeeze=False)
+    fig, axes = plt.subplots(5, len(regimes), figsize=(5 * len(regimes), 20), squeeze=False)
     for i, regime in enumerate(regimes):
         ax = axes[0][i]
         ax.set_title(f"{regime}")
@@ -326,7 +439,35 @@ def main():
         ax.set_xlabel("density (veh/s)")
         ax.set_ylabel("max green (s)")
         ax.legend()
-    fig.suptitle(f"Sweep horizon={horizon}s — mean waiting per action & max green duration")
+
+        ax = axes[3][i]
+        ax.set_title(f"{regime} — delay per inserted vehicle")
+        for n in names:
+            xs, ys = [], []
+            for d in densities:
+                r = results[regime][d].get(n)
+                if r and r.get("tl_mean") is not None:
+                    xs.append(d)
+                    ys.append(r["tl_mean"])
+            ax.plot(xs, ys, "o-", color=colors[n], label=n)
+        ax.set_xlabel("density (veh/s)")
+        ax.set_ylabel("mean timeLoss (s/veh, all inserted)")
+        ax.legend()
+
+        ax = axes[4][i]
+        ax.set_title(f"{regime} — throughput (completed trips)")
+        for n in names:
+            xs, ys = [], []
+            for d in densities:
+                r = results[regime][d].get(n)
+                if r and r.get("completed") is not None:
+                    xs.append(d)
+                    ys.append(r["completed"])
+            ax.plot(xs, ys, "o-", color=colors[n], label=n)
+        ax.set_xlabel("density (veh/s)")
+        ax.set_ylabel("trips completed")
+        ax.legend()
+    fig.suptitle(f"Sweep horizon={horizon}s — waiting stock, delay/trip & throughput")
     fig.tight_layout()
     out_png = out_dir / "sweep_plot.png"
     fig.savefig(out_png, dpi=110)
