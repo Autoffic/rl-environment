@@ -333,6 +333,8 @@ def parse_args():
     p.add_argument("--eval-episodes", type=int, default=EVAL_EPISODES)
     p.add_argument("--no-vecnormalize", action="store_true",
                    help="disable the VecNormalize reward wrapper")
+    p.add_argument("--vecnorm-clip-reward", type=float, default=10.0,
+                   help="VecNormalize clip_reward on the training wrapper")
     p.add_argument("--device", type=str, default="auto")
     return p.parse_args()
 
@@ -374,6 +376,7 @@ def train(
     gamma: float = GAMMA,
     eval_episodes: int = EVAL_EPISODES,
     use_vecnormalize: bool = True,
+    vecnorm_clip_reward: float = 10.0,
     device: str = "auto",
     verbose: int = VERBOSE,
 ):
@@ -454,7 +457,7 @@ def train(
             training=True,
             norm_obs=False,
             norm_reward=True,
-            clip_reward=10.0,
+            clip_reward=vecnorm_clip_reward,
             gamma=gamma,
         )
 
