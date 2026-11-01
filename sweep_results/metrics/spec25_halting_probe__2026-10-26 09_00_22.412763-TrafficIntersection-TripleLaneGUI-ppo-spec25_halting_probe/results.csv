@@ -1,0 +1,10 @@
+regime,density,rl_trained
+uniform,0.1,195.08
+uniform,0.2,471.84
+uniform,0.4,1052.02
+optimal,0.1,250.6
+optimal,0.2,464.56
+optimal,0.4,1080.68
+very_optimal,0.1,200.6
+very_optimal,0.2,490.52
+very_optimal,0.4,1113.44

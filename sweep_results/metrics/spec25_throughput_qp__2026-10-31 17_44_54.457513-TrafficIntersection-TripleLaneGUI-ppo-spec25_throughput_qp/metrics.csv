@@ -1,0 +1,10 @@
+regime,density,controller,wait_mean,tl_mean,tl_comp_mean,tw_mean,tw_comp_mean,dur_mean,completed,inserted
+uniform,0.1,rl_trained,200.94,46.76,46.76,33.65,33.65,221.77,196,196
+uniform,0.2,rl_trained,455.37,45.45,45.45,32.53,32.53,218.39,400,400
+uniform,0.4,rl_trained,1026.16,46.69,46.69,33.20,33.20,218.22,800,800
+optimal,0.1,rl_trained,177.00,42.78,42.78,29.90,29.90,217.95,195,195
+optimal,0.2,rl_trained,462.69,45.99,45.99,33.07,33.07,219.31,395,395
+optimal,0.4,rl_trained,1018.41,46.73,46.73,33.11,33.11,218.80,794,794
+very_optimal,0.1,rl_trained,158.58,38.33,38.33,25.55,25.55,218.01,194,194
+very_optimal,0.2,rl_trained,443.04,45.01,45.01,31.32,31.32,222.07,394,394
+very_optimal,0.4,rl_trained,934.22,46.64,46.64,31.60,31.60,222.16,794,794

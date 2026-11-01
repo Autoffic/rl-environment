@@ -1,0 +1,2 @@
+controller,wait_mean,tl_mean,tl_comp_mean,tw_mean,tw_comp_mean,dur_mean,completed_total,inserted_total,wait_demand_weighted,tl_demand_weighted
+rl_trained,546.2700653594771,44.60515823092941,44.60515823092941,31.279287954152007,31.279287954152007,218.9902488268574,4162,4162,721.1057889822595,45.05670696577181
