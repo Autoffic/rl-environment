@@ -211,8 +211,9 @@ def parse_args():
     p.add_argument(
         "--densities",
         type=str,
-        default=",".join(str(d) for d in DENSITIES),
-        help="comma-separated subset of densities to sweep",
+        default=None,
+        help="comma-separated densities to sweep; default: auto-detect from "
+             "--routes-dir (works for both the standard and held-out grids)",
     )
     return p.parse_args()
 
@@ -260,10 +261,24 @@ def main():
     base = names[0]
 
     regimes = [r.strip() for r in args.regimes.split(",") if r.strip()]
-    densities = [float(d) for d in args.densities.split(",") if d.strip()]
     for r in regimes:
         if r not in REGIMES:
             raise SystemExit(f"unknown regime {r!r} (choose from {REGIMES})")
+
+    if args.densities:
+        densities = [float(d) for d in args.densities.split(",") if d.strip()]
+    else:
+        # auto-detect from the routes dir (supports held-out grids)
+        dens = set()
+        for regime in regimes:
+            for f in args.routes_dir.glob(f"{regime}-*.rou.xml"):
+                try:
+                    dens.add(float(f.stem[len(regime) + 1:]))
+                except ValueError:
+                    pass
+        if not dens:
+            raise SystemExit(f"no route files matching <regime>-<density>.rou.xml in {args.routes_dir}")
+        densities = sorted(dens)
 
     print(f"controllers: { {n: (p or 'none', l) for n, p, l in controllers} }")
     print(f"regimes: {regimes}  densities: {densities}")
