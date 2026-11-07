@@ -1,0 +1,13 @@
+grid,model,sigma,tl_ratio_vs_norl,tl_ratio_sigma0,delta
+selection,champ_raw_phase,0.15,0.946,0.916,+0.030
+selection,champ_queue_pressure,0.15,0.928,0.922,+0.006
+selection,spec25_throughput,0.15,0.917,0.913,+0.004
+selection,champ_raw_phase,0.3,0.962,0.916,+0.046
+selection,champ_queue_pressure,0.3,0.965,0.922,+0.043
+selection,spec25_throughput,0.3,0.954,0.913,+0.041
+heldout,champ_raw_phase,0.15,0.858,0.848,+0.010
+heldout,champ_queue_pressure,0.15,0.860,0.849,+0.011
+heldout,spec25_throughput,0.15,0.882,0.867,+0.015
+heldout,champ_raw_phase,0.3,0.887,0.848,+0.039
+heldout,champ_queue_pressure,0.3,0.895,0.849,+0.046
+heldout,spec25_throughput,0.3,0.887,0.867,+0.020
