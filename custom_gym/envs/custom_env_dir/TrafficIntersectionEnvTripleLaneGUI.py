@@ -249,8 +249,6 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         #   waiting_decrease     -> improvement in total waiting time
         #   throughput_waiting   -> passing fraction - normalized waiting
         #                           (the current composite, pairs w/ curriculum)
-        #   emission             -> -mean CO2 emission of present vehicles
-        #   speed                -> +mean speed of present vehicles
         #   halting_norm         -> -H_t / max(1, N_bar_{t-1})    (2026 spec, primary)
         #   pressure_norm        -> -|P_t| / max(1, N_bar_{t-1})  (2026 spec, comparison A)
         #   waiting_norm         -> -Wt_t / max(1, N_bar_{t-1})   (2026 spec, comparison B)
@@ -268,8 +266,6 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             "waiting",
             "waiting_decrease",
             "throughput_waiting",
-            "emission",
-            "speed",
             "halting_norm",
             "pressure_norm",
             "waiting_norm",
@@ -860,8 +856,6 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             "waiting": self.reward_on_average_waiting_time,
             "waiting_decrease": self.reward_on_decrease_in_waiting_time,
             "throughput_waiting": self.reward_on_throughput_and_waiting,
-            "emission": self.reward_on_average_emission,
-            "speed": self.reward_on_average_speed,
             "halting_norm": self.reward_on_halting_norm,
             "pressure_norm": self.reward_on_pressure_norm,
             "waiting_norm": self.reward_on_waiting_norm,
@@ -921,30 +915,6 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         return self.reward_scale * (
             self.passing_reward_weight * passing_percentage
             - self.waiting_time_reward_weight * normalized_waiting
-        )
-
-    def reward_on_average_emission(self) -> float:
-        return (
-            0.0
-            if self.last_step_vehicle_count < 1
-            else -numpy.mean(
-                [
-                    self.conn.vehicle.getCO2Emission(veh)
-                    for veh in self.vehicle_ids_between_steps
-                ]
-            )
-        )
-
-    def reward_on_average_speed(self) -> float:
-        return (
-            0.0
-            if self.last_step_vehicle_count < 1
-            else numpy.mean(
-                [
-                    self.conn.vehicle.getSpeed(veh)
-                    for veh in self.vehicle_ids_between_steps
-                ]
-            )
         )
 
     # ------------------------------------------------------------------

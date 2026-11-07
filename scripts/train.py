@@ -296,8 +296,8 @@ def parse_args():
                         "'waiting' (2024 mean-wait), 'throughput_waiting' (current), "
                         "'waiting+0.5*emission', '1.0*emission+0.2*speed', ... "
                         "components: waiting, waiting_decrease, throughput_waiting, "
-                        "emission, speed, halting_norm (2026 primary), "
-                        "pressure_norm (2026 A), waiting_norm (2026 B)")
+                        "halting_norm (2026 primary), pressure_norm (2026 A), "
+                        "waiting_norm (2026 B)")
     p.add_argument("--force-switch-after-max-green",
                    action=argparse.BooleanOptionalAction, default=None,
                    help="force a switch when a phase is held past max_green "

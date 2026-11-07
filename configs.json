@@ -17,7 +17,12 @@
     "  sweep                : controllers used for every sweep + horizon.",
     "",
     "Every value in defaults/variants maps 1:1 to a scripts/train.py CLI flag",
-    "(underscores -> dashes, booleans -> --flag / --no-flag)."
+    "(underscores -> dashes, booleans -> --flag / --no-flag).",
+    "CLEANED 2026-11-07: removed presets that failed validation -",
+    "  fraction obs family (1.2-3.2x worse, any budget), raw_phase_elapsed (lost held-out),",
+    "  emission/speed/waiting_decrease reward modes (emission_speed probe 1.32x),",
+    "  starvation_probe (2.9-5.4x), waiting_switch* variants, one_forced_switch env preset.",
+    "  Full history preserved in git + tuning_logs/master_comparison.csv + leaderboards."
   ],
   "run": {
     "train_timesteps": 500000,
@@ -62,14 +67,8 @@
     "raw_2024": {
       "obs_mode": "raw"
     },
-    "raw_phase_elapsed_aug18": {
-      "obs_mode": "raw_phase_elapsed"
-    },
-    "fraction_total_phase": {
-      "obs_mode": "fraction_total_phase"
-    },
-    "fraction_total_phase_elapsed": {
-      "obs_mode": "fraction_total_phase_elapsed"
+    "raw_phase": {
+      "obs_mode": "raw_phase"
     },
     "spec25_2026": {
       "obs_mode": "spec25"
@@ -85,25 +84,6 @@
       "early_truncation_penalty": 0,
       "reward_clip": 0
     },
-    "waiting_switch": {
-      "reward_mode": "waiting",
-      "forced_switch_penalty": 1,
-      "switch_penalty": 15,
-      "anti_starvation_penalty": 0,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 0
-    },
-    "waiting_switch_starvation": {
-      "reward_mode": "waiting",
-      "forced_switch_penalty": 1,
-      "switch_penalty": 15,
-      "anti_starvation_threshold": 60,
-      "anti_starvation_penalty": 0.25,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 0
-    },
     "throughput_current": {
       "reward_mode": "throughput_waiting",
       "forced_switch_penalty": 1,
@@ -113,26 +93,6 @@
       "queue_pressure_penalty": 0,
       "early_truncation_penalty": 0,
       "reward_clip": 200
-    },
-    "emission_speed_weighted": {
-      "reward_mode": "0.01*emission+0.3*speed",
-      "forced_switch_penalty": 1,
-      "switch_penalty": 15,
-      "anti_starvation_threshold": 60,
-      "anti_starvation_penalty": 0.25,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 200
-    },
-    "waiting_emission_mix": {
-      "reward_mode": "waiting+0.005*emission",
-      "forced_switch_penalty": 1,
-      "switch_penalty": 15,
-      "anti_starvation_threshold": 60,
-      "anti_starvation_penalty": 0.25,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 0
     },
     "halting_norm_2026": {
       "reward_mode": "halting_norm",
@@ -145,41 +105,11 @@
       "reward_clip": 0,
       "min_green": 30,
       "yellow_time": 10
-    },
-    "pressure_norm_2026": {
-      "reward_mode": "pressure_norm",
-      "forced_switch_penalty": 0,
-      "switch_penalty": 0,
-      "anti_starvation_threshold": 60,
-      "anti_starvation_penalty": 0,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 0,
-      "min_green": 30,
-      "yellow_time": 10
-    },
-    "waiting_norm_2026": {
-      "reward_mode": "waiting_norm",
-      "forced_switch_penalty": 0,
-      "switch_penalty": 0,
-      "anti_starvation_threshold": 60,
-      "anti_starvation_penalty": 0,
-      "queue_pressure_penalty": 0,
-      "early_truncation_penalty": 0,
-      "reward_clip": 0,
-      "min_green": 30,
-      "yellow_time": 10
     }
   },
   "env_variants": {
-    "no_forced_switch": {
-      "force_switch_after_max_green": false
-    },
     "forced_switch": {
       "force_switch_after_max_green": true
-    },
-    "mixed_regimes": {
-      "curriculum": false
     },
     "curriculum": {
       "curriculum": true,
@@ -189,176 +119,25 @@
   "matrix": {
     "observation": [
       "raw_2024",
-      "fraction_total_phase_elapsed"
+      "raw_phase"
     ],
     "reward": [
-      "waiting_2024",
       "throughput_current"
     ],
     "environment": [
-      "forced_switch",
       "curriculum"
     ]
   },
   "extra_experiments": [
     {
-      "name": "starvation_probe",
-      "overrides": {
-        "obs_mode": "fraction_total_phase_elapsed",
-        "anti_starvation_threshold": 40,
-        "anti_starvation_penalty": 0.5,
-        "curriculum": false
-      }
-    },
-    {
-      "name": "emission_speed_weighted_probe",
-      "overrides": {
-        "reward_mode": "0.01*emission+0.3*speed",
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "obs_mode": "fraction_total_phase_elapsed",
-        "curriculum": false
-      }
-    },
-    {
-      "name": "spec25_halting_probe",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "halting_norm",
-        "curriculum": false,
-        "forced_switch_penalty": 0,
-        "switch_penalty": 0,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 0,
-        "min_green": 30,
-        "yellow_time": 10
-      }
-    },
-    {
-      "name": "champion_obs_aug18",
-      "overrides": {
-        "obs_mode": "raw_phase_elapsed",
-        "reward_mode": "throughput_waiting",
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false
-      }
-    },
-    {
       "name": "champ_queue_pressure",
       "overrides": {
+        "obs_mode": "raw",
         "reward_mode": "throughput_waiting",
         "curriculum": true,
         "sumo_horizon": 20000,
         "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0.2,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "obs_mode": "raw"
-      }
-    },
-    {
-      "name": "champ_pressure_norm",
-      "overrides": {
-        "reward_mode": "pressure_norm",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 0,
-        "switch_penalty": 0,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 0,
-        "obs_mode": "raw"
-      }
-    },
-    {
-      "name": "champ_waiting_norm",
-      "overrides": {
-        "reward_mode": "waiting_norm",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 0,
-        "switch_penalty": 0,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 0,
-        "obs_mode": "raw"
-      }
-    },
-    {
-      "name": "champ_raw_phase",
-      "overrides": {
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "obs_mode": "raw_phase"
-      }
-    },
-    {
-      "name": "champ_forced_switch_on",
-      "overrides": {
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": true,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "obs_mode": "raw"
-      }
-    },
-    {
-      "name": "fraction14_retry",
-      "overrides": {
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "obs_mode": "fraction_total_phase"
+        "queue_pressure_penalty": 0.2
       }
     },
     {
@@ -369,330 +148,7 @@
         "curriculum": true,
         "sumo_horizon": 20000,
         "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0.2,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "champion_1m",
-      "overrides": {
-        "obs_mode": "raw",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "train_timesteps": 1000000
-      }
-    },
-    {
-      "name": "champion_seed43",
-      "overrides": {
-        "obs_mode": "raw",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "spec25_throughput",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "champ_qp40",
-      "overrides": {
-        "obs_mode": "raw",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0.4,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "champ_mix_halting",
-      "overrides": {
-        "obs_mode": "raw",
-        "reward_mode": "throughput_waiting+0.5*halting_norm",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "fraction15_retry",
-      "overrides": {
-        "obs_mode": "fraction_total_phase_elapsed",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "spec25_throughput_qp",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0.2,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "spec25_throughput_seed43",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "base_seed": 43
-      }
-    },
-    {
-      "name": "spec25_throughput_250k",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "train_timesteps": 250000
-      }
-    },
-    {
-      "name": "spec25_throughput_fs_on",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": true,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200
-      }
-    },
-    {
-      "name": "spec25_ent005",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "ent_coeff": 0.05
-      }
-    },
-    {
-      "name": "spec25_ent001",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "ent_coeff": 0.01
-      }
-    },
-    {
-      "name": "spec25_lr3e4",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "learning_rate": 0.0003
-      }
-    },
-    {
-      "name": "spec25_waitw05",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "waiting_time_reward_weight": 0.5
-      }
-    },
-    {
-      "name": "spec25_waitw12",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "waiting_time_reward_weight": 1.2
-      }
-    },
-    {
-      "name": "spec25_vnclip50",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "vecnorm_clip_reward": 50.0
-      }
-    },
-    {
-      "name": "spec25_mingreen20",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "min_green": 20
-      }
-    },
-    {
-      "name": "spec25_stage4",
-      "overrides": {
-        "obs_mode": "spec25",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "forced_switch_penalty": 1,
-        "switch_penalty": 15,
-        "anti_starvation_threshold": 60,
-        "anti_starvation_penalty": 0.25,
-        "queue_pressure_penalty": 0,
-        "early_truncation_penalty": 0,
-        "reward_clip": 200,
-        "updates_per_stage": 4
+        "queue_pressure_penalty": 0.2
       }
     }
   ],

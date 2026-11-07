@@ -416,3 +416,25 @@ remain selectable for A/B (the spec's "remove" applies within the new model).
 Verified live: derived table == spec, obs float32 (25,) in [0,1], N_bar EMA +
 steps_in_phase correct over hold/switch sequences, all 3 rewards dispatch,
 tiny train (spec25+halting_norm) -> sweep through traffic.py @spec25 OK.
+
+
+---
+
+## 13. Noise robustness + code cleanup (2026-11-07)
+
+**Noise study**: multiplicative detection noise (sigma) on count-derived
+observation features only; controller features (phase, steps-in-phase) clean.
+Held-out delay ratio vs no-RL: champ_raw_phase 0.848 (sigma 0) -> 0.858
+(sigma 0.15) -> 0.887 (sigma 0.3); beats rl_2024 under the same noise
+(0.868 / 0.895). Graceful degradation -> no noise-aware retrain needed for
+realistic camera pipelines. Knobs: env obs_noise, train --obs-noise,
+sweep --obs-noise, traffic.py OBS_NOISE.
+
+**Cleanup (failed configs removed; history in git + master CSV):**
+- configs.json: fraction-obs / aug18 / starvation / emission-speed /
+  waiting_switch presets and their extra_experiments deleted; matrix now
+  carries only the champion lineage (raw_2024 | raw_phase x throughput x
+  curriculum) + champ_queue_pressure / champ_rp_qp extras
+- env: reward modes 'emission' and 'speed' removed (per 2026 spec + failed
+  validation: emission_speed probe 1.32x worse); combination machinery kept
+- stale legacy sweep_results dirs retained under sweep_results/ (git history)
