@@ -100,6 +100,7 @@ def get_env(
     obs_mode: str | None = None,
     reward_mode: str = "throughput_waiting",
     force_switch_after_max_green: bool | None = None,
+    obs_noise: float = 0.0,
 ):
 
     from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
@@ -129,6 +130,7 @@ def get_env(
         "obs_mode": obs_mode,
         "reward_mode": reward_mode,
         "force_switch_after_max_green": force_switch_after_max_green,
+        "obs_noise": obs_noise,
     }
 
     # startmethod based on the platform, fork for linux and forkserver for windows
@@ -300,6 +302,9 @@ def parse_args():
                    action=argparse.BooleanOptionalAction, default=None,
                    help="force a switch when a phase is held past max_green "
                         "(default: on iff elapsed green is in the observation)")
+    p.add_argument("--obs-noise", type=float, default=0.0,
+                   help="sigma of multiplicative detection noise on the "
+                        "count-derived observation features (0 = off)")
 
     # --- environment / curriculum ---
     p.add_argument("--curriculum", action=argparse.BooleanOptionalAction, default=CURRICULUM,
@@ -351,6 +356,7 @@ def train(
     obs_mode: str | None = None,
     reward_mode: str = "throughput_waiting",
     force_switch_after_max_green: bool | None = None,
+    obs_noise: float = 0.0,
     curriculum: bool = CURRICULUM,
     updates_per_stage: int = UPDATES_PER_STAGE,
     min_green: int = MIN_GREEN_TIME,
@@ -431,6 +437,7 @@ def train(
         obs_mode=obs_mode,
         reward_mode=reward_mode,
         force_switch_after_max_green=force_switch_after_max_green,
+        obs_noise=obs_noise,
         min_green=min_green,
         max_green=max_green,
         yellow_time=yellow_time,
@@ -477,6 +484,7 @@ def train(
         obs_mode=obs_mode,
         reward_mode=reward_mode,
         force_switch_after_max_green=force_switch_after_max_green,
+        obs_noise=obs_noise,
         min_green=min_green,
         max_green=max_green,
         yellow_time=yellow_time,
@@ -535,6 +543,7 @@ def train(
         ),
         "reward_mode": reward_mode,
         "force_switch_after_max_green": force_switch_after_max_green,
+        "obs_noise": obs_noise,
         "include_elapsed_green": include_elapsed_green,
         "curriculum": curriculum,
         "min_green": min_green, "max_green": max_green, "yellow_time": yellow_time,

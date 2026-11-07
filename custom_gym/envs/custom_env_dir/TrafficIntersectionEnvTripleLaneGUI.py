@@ -64,6 +64,44 @@ N_COUNT_EMA_ALPHA = 0.02      # N_bar_t = 0.98*N_bar_{t-1} + 0.02*N_t
 ARRIVAL_EMA_ALPHA = 0.1       # lambda_bar_a = 0.9*prev + 0.1*lambda_a
 
 
+def detection_noise_indices(obs_mode: str) -> list[int]:
+    """Indices of the observation that come from the DETECTION pipeline
+    (vehicle counts / halting counts / demand / arrival rates). Controller
+    state (phase one-hot, steps-in-phase) is excluded: the signal controller
+    always knows its own phase."""
+    lanes = list(range(NUMBER_OF_LANES_TO_OBSERVE))
+    if obs_mode == "spec25":
+        return lanes + [17, 18, 19, 20, 21, 22, 23, 24]
+    if obs_mode.startswith("fraction"):
+        return lanes + [NUMBER_OF_LANES_TO_OBSERVE]  # + total count
+    return lanes  # raw / raw_phase / raw_phase_elapsed
+
+
+def apply_detection_noise(
+    obs: numpy.ndarray,
+    sigma: float,
+    obs_mode: str,
+    rng: numpy.random.Generator | None = None,
+) -> numpy.ndarray:
+    """Multiplicative Gaussian detection noise on the count-derived features.
+
+    noisy = clip(value * N(1, sigma), lower, upper) - emulates under/over
+    counting from a video object-detection pipeline. sigma=0 returns obs
+    unchanged. Controller-derived features are left untouched."""
+    if not sigma or sigma <= 0:
+        return obs
+    rng = rng if rng is not None else numpy.random.default_rng()
+    idx = detection_noise_indices(obs_mode)
+    noise = rng.normal(1.0, sigma, size=len(idx))
+    noisy = numpy.array(obs, dtype=obs.dtype, copy=True)
+    for j, i in enumerate(idx):
+        if i < len(noisy):
+            noisy[i] = max(0.0, noisy[i] * noise[j])
+    if obs_mode == "spec25":
+        numpy.clip(noisy, 0.0, 1.0, out=noisy)
+    return noisy
+
+
 class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
     connection_index = 0
 
@@ -98,6 +136,7 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
         obs_mode: str | None = None,
         reward_mode: str = "throughput_waiting",
         force_switch_after_max_green: bool | None = None,
+        obs_noise: float = 0.0,
     ) -> None:
 
         SUMO_FILES = pathlib.Path(__file__).parents[0].joinpath("sumo-files")
@@ -332,6 +371,17 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
 
         self.reset_if_percentage_stopped = reset_if_percentage_stopped
 
+        # ------------------------------------------------------------------
+        # Detector-noise knob (deployment robustness): sigma of multiplicative
+        # Gaussian noise applied to the DETECTION-DERIVED observation features
+        # (lane counts / halting counts / demand / arrival-rate EMA), emulating
+        # a video object-detection pipeline. Controller-derived features
+        # (phase one-hot, steps-in-phase) stay clean - the signal controller
+        # always knows its own phase. 0.0 = off (default, exact sim counts).
+        # ------------------------------------------------------------------
+        self.obs_noise = float(obs_noise) if obs_noise else 0.0
+        self._noise_rng = numpy.random.default_rng(seed)
+
         # reproducibility: seed controls route-file generation + SUMO RNG.
         # Each reset advances the seed so episodes vary, but the sequence is reproducible.
         self._seed = seed
@@ -404,7 +454,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             # 21-24: arrival-rate EMA per approach
             for a in range(4):
                 obs[21 + a] = min(self.arrival_ema[a] / ARRIVAL_RATE_SCALE, 1.0)
-            return obs
+            return apply_detection_noise(
+                obs, self.obs_noise, self.obs_mode, self._noise_rng
+            )
 
         n_lanes = len(self.lanes_to_observe)
         lanes_observation = numpy.zeros(int(self.observation_size))
@@ -424,7 +476,9 @@ class TrafficIntersectionEnvTripleLaneGUI(gym.Env):
             i += 1
         if self.use_elapsed_green:
             lanes_observation[i] = self.elapsed_green
-        return lanes_observation
+        return apply_detection_noise(
+            lanes_observation, self.obs_noise, self.obs_mode, self._noise_rng
+        )
 
     def step(self, action):
         if not self.libsumo_as_traci:

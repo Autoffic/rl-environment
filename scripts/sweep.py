@@ -84,10 +84,12 @@ def parse_tripinfo(path):
             mean(dur_c), completed, inserted)
 
 
-def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON, obs_layout="v2026_09"):
+def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
+            obs_layout="v2026_09", obs_noise=0.0):
     import traffic as tr
 
     tr.OBS_LAYOUT = obs_layout
+    tr.OBS_NOISE = obs_noise
     tr.LOG_TO_FILE = True
     tr.LOG_WAITING_TIME = True
     tr.use_gui = False
@@ -189,6 +191,13 @@ def parse_args():
         type=str,
         default=None,
         help="shorthand: adds controller rl_2026=<path> (legacy flag)",
+    )
+    p.add_argument(
+        "--obs-noise",
+        type=float,
+        default=0.0,
+        help="sigma of multiplicative detection noise on the count-derived "
+             "observation features of all RL controllers (0 = exact counts)",
     )
     p.add_argument(
         "--obs-layout",
@@ -303,6 +312,7 @@ def main():
                     model_path,
                     horizon,
                     layout,
+                    args.obs_noise,
                 )
             results[regime][density] = entry
             fmt = lambda d: f"{d['wait']:.1f}" if d and d["wait"] is not None else "NA"

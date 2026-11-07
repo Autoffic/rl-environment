@@ -85,6 +85,7 @@ from custom_gym.envs.custom_env_dir.generateRouteFile import generate_routefile
 
 # 2026-spec constants (single source of truth: the env module)
 from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
+    apply_detection_noise,
     APPROACH_EDGE_PREFIXES,
     EXPECTED_SERVED_LANES,
     HALTING_OBS_SCALE,
@@ -93,6 +94,10 @@ from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
     PHASE_STEPS_CAP,
     ARRIVAL_EMA_ALPHA,
 )
+
+# detector-noise sigma for the count-derived observation features
+# (deployment robustness studies; 0 = exact sim counts)
+OBS_NOISE = 0.0
 
 # constants
 TRAFFIC_INTERSECTION_TYPE = "triple"
@@ -465,6 +470,9 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                         spec_steps_in_phase,
                         traci.trafficlight.getPhase(junction_with_lights) // 2,
                     )
+                    lanes_observation = apply_detection_noise(
+                        lanes_observation, OBS_NOISE, "spec25"
+                    )
                 else:
                     lanes_observation = numpy.zeros(obs_dim)
                     if obs_dim <= n_lanes:
@@ -485,6 +493,19 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                             lanes_observation[n_lanes + 1] = current_state // 2
                             if obs_dim > n_lanes + 2:
                                 lanes_observation[n_lanes + 2] = elapsed_green
+
+                if OBS_NOISE:
+                    # detection noise on the count-derived features only;
+                    # phase / elapsed / total are controller- or count-derived
+                    if is_spec25:
+                        mode = "spec25"
+                    elif obs_dim <= n_lanes or OBS_LAYOUT == "v2026_08":
+                        mode = "raw"
+                    else:
+                        mode = "fraction_total_phase"
+                    lanes_observation = apply_detection_noise(
+                        lanes_observation, OBS_NOISE, mode
+                    )
 
                 before_prediction = time.time()
                 next_configuration, _state = model.predict(
