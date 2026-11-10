@@ -1,30 +1,33 @@
 {
   "_comment": [
-    "Central, fully tweakable experiment configuration.",
-    "  run                  : global run-shape knobs (timesteps, horizons, seed).",
-    "  defaults             : baseline values for every train.py knob; each",
-    "                         experiment variant overrides only what it changes.",
-    "  observation_variants : named observation-layout presets (2024 -> latest).",
-    "  reward_variants      : named reward presets. reward_mode accepts a single",
-    "                         component or '+-joined weighted combination', e.g.",
-    "                         'waiting', 'waiting+0.5*emission', '1.0*emission+0.2*speed'.",
-    "                         components: waiting, waiting_decrease, throughput_waiting,",
-    "                         emission, speed (weight defaults to 1.0 when omitted).",
-    "  env_variants         : named environment/switch/curriculum presets.",
-    "  matrix               : which named presets to Cartesian-cross into experiments.",
-    "                         experiment name -> obs_<obs>_rew_<reward>_env_<env>.",
-    "  extra_experiments    : optional one-off named experiments outside the matrix.",
-    "  sweep                : controllers used for every sweep + horizon.",
-    "",
+    "==================================================================",
+    "  CENTRAL, FULLY TWEAKABLE EXPERIMENT CONFIGURATION",
+    "==================================================================",
     "Every value in defaults/variants maps 1:1 to a scripts/train.py CLI flag",
-    "(underscores -> dashes, booleans -> --flag / --no-flag).",
-    "CLEANED 2026-11-07: removed presets that failed validation -",
-    "  fraction obs family (1.2-3.2x worse, any budget), raw_phase_elapsed (lost held-out),",
-    "  emission/speed/waiting_decrease reward modes (emission_speed probe 1.32x),",
-    "  starvation_probe (2.9-5.4x), waiting_switch* variants, one_forced_switch env preset.",
-    "  Full history preserved in git + tuning_logs/master_comparison.csv + leaderboards."
+    "(underscores -> dashes; booleans -> --flag / --no-flag).",
+    "",
+    "SECTIONS:",
+    "  run_shape        : global run-shape knobs (timesteps, horizons, seed).",
+    "  defaults         : baseline train.py knob values. A variant overrides only",
+    "                     what it changes; anything missing here inherits the default.",
+    "  observation_variants : named observation-layout presets.",
+    "  reward_variants      : named reward presets (single component or weighted combo, e.g. 'waiting+0.5*emission').",
+    "  env_variants         : named environment / switch / curriculum presets.",
+    "  experiments          : matrix (Cartesian cross of presets) + extra one-offs.",
+    "  sweep                : controllers + horizon used for every evaluation.",
+    "  deployment           : the production checkpoint + how it was obtained.",
+    "",
+    "HOW TO ADD A NEW VARIANT:",
+    "  1. Add a named block under observation_variants / reward_variants / env_variants.",
+    "  2. Reference it by name in experiments.matrix (Cartesian cross) or experiments.",
+    "     extras (one-off).",
+    "  3. Run: python scripts/run_auto_tuning.py --only <experiment_name>",
+    "",
+    "HISTORY: failed configs (fraction obs, aug18, emission/speed rewards, starvation)",
+    "were pruned 2026-11-07. Full history stays in git + tuning_logs/master_comparison.csv + sweep_results/*/leaderboard.csv."
   ],
-  "run": {
+
+  "run_shape": {
     "train_timesteps": 500000,
     "sumo_horizon": 20000,
     "eval_timesteps": 1000,
@@ -32,8 +35,12 @@
     "sweep_horizon": 2000,
     "seed": 42
   },
+
   "defaults": {
-    "include_elapsed_green": true,
+    "obs_mode": null,
+    "reward_mode": "throughput_waiting",
+    "force_switch_after_max_green": null,
+    "obs_noise": 0.0,
     "curriculum": false,
     "updates_per_stage": 1,
     "min_green": 30,
@@ -59,23 +66,27 @@
     "gamma": 0.99,
     "generate_new_route_files": true,
     "use_vecnormalize": true,
-    "obs_mode": null,
-    "reward_mode": "throughput_waiting",
-    "force_switch_after_max_green": null
+    "vecnorm_clip_reward": 10.0
   },
+
   "observation_variants": {
     "raw_2024": {
+      "_desc": "2024 baseline: 12 raw lane counts",
       "obs_mode": "raw"
     },
     "raw_phase": {
+      "_desc": "Champion observation: 12 lane counts + phase index (camera-detectable)",
       "obs_mode": "raw_phase"
     },
     "spec25_2026": {
+      "_desc": "2026 spec: 25-dim halting-based observation",
       "obs_mode": "spec25"
     }
   },
+
   "reward_variants": {
     "waiting_2024": {
+      "_desc": "2024 baseline reward: -mean waiting time per vehicle",
       "reward_mode": "waiting",
       "forced_switch_penalty": 0,
       "switch_penalty": 0,
@@ -85,6 +96,7 @@
       "reward_clip": 0
     },
     "throughput_current": {
+      "_desc": "Champion reward: passing fraction - normalized waiting (scaled)",
       "reward_mode": "throughput_waiting",
       "forced_switch_penalty": 1,
       "switch_penalty": 15,
@@ -95,6 +107,7 @@
       "reward_clip": 200
     },
     "halting_norm_2026": {
+      "_desc": "2026 spec reward: -halting count / mean vehicle count",
       "reward_mode": "halting_norm",
       "forced_switch_penalty": 0,
       "switch_penalty": 0,
@@ -107,56 +120,71 @@
       "yellow_time": 10
     }
   },
+
   "env_variants": {
     "forced_switch": {
+      "_desc": "Force a switch when a phase is held past max_green",
       "force_switch_after_max_green": true
     },
+    "no_forced_switch": {
+      "_desc": "Let the model hold phases as long as it wants (legacy gate off)",
+      "force_switch_after_max_green": false
+    },
     "curriculum": {
+      "_desc": "Lunar-lander difficulty ramp: very_optimal -> uniform over training",
       "curriculum": true,
       "sumo_horizon": 20000
+    },
+    "mixed_regimes": {
+      "_desc": "Random regime/density per episode reset (no curriculum)",
+      "curriculum": false
     }
   },
-  "matrix": {
-    "observation": [
-      "raw_2024",
-      "raw_phase"
-    ],
-    "reward": [
-      "throughput_current"
-    ],
-    "environment": [
-      "curriculum"
+
+  "experiments": {
+    "matrix": {
+      "observation": ["raw_2024", "raw_phase"],
+      "reward": ["throughput_current"],
+      "environment": ["curriculum"]
+    },
+    "extras": [
+      {
+        "name": "champ_queue_pressure",
+        "overrides": {
+          "obs_mode": "raw",
+          "reward_mode": "throughput_waiting",
+          "curriculum": true,
+          "sumo_horizon": 20000,
+          "force_switch_after_max_green": false,
+          "queue_pressure_penalty": 0.2
+        }
+      },
+      {
+        "name": "champ_rp_qp",
+        "overrides": {
+          "obs_mode": "raw_phase",
+          "reward_mode": "throughput_waiting",
+          "curriculum": true,
+          "sumo_horizon": 20000,
+          "force_switch_after_max_green": false,
+          "queue_pressure_penalty": 0.2
+        }
+      }
     ]
   },
-  "extra_experiments": [
-    {
-      "name": "champ_queue_pressure",
-      "overrides": {
-        "obs_mode": "raw",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "queue_pressure_penalty": 0.2
-      }
-    },
-    {
-      "name": "champ_rp_qp",
-      "overrides": {
-        "obs_mode": "raw_phase",
-        "reward_mode": "throughput_waiting",
-        "curriculum": true,
-        "sumo_horizon": 20000,
-        "force_switch_after_max_green": false,
-        "queue_pressure_penalty": 0.2
-      }
-    }
-  ],
+
   "sweep": {
     "horizon": 2000,
     "baseline_controllers": {
       "no_rl": "none",
       "rl_2024": "models/2024-08-05 21_20_54.921009-TrafficIntersection-TripleLaneGUI-ppo/best_model.zip"
     }
+  },
+
+  "deployment": {
+    "name": "champ_raw_phase",
+    "_desc": "Production checkpoint: raw_phase obs + throughput_waiting reward + curriculum, 500k steps. Held-out delay ratio 0.805 vs no-RL (~19% cut), parity with rl_2024, identical throughput.",
+    "checkpoint": "experiments/champ_raw_phase/20261027-070349/models/",
+    "train_command": "python scripts/train.py --tag champ_raw_phase --obs-mode raw_phase --reward-mode throughput_waiting --curriculum --min-green 30 --max-green 120 --yellow-time 10 --timesteps 500000 --sumo-horizon 20000 --seed 42 --forced-switch-penalty 1 --switch-penalty 15 --anti-starvation-threshold 60 --anti-starvation-penalty 0.25 --reward-scale 100 --reward-clip 200 --queue-pressure-penalty 0 --n-train-envs 8 --n-eval-envs 2 --learning-rate 0.001 --batch-size 256 --n-steps 2048 --n-epochs 10 --ent-coeff 0.1 --gamma 0.99 --no-force-switch-after-max-green"
   }
 }
