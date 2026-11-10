@@ -184,7 +184,7 @@
   "deployment": {
     "name": "champ_raw_phase",
     "_desc": "Production checkpoint: raw_phase obs + throughput_waiting reward + curriculum, 500k steps. Held-out delay ratio 0.805 vs no-RL (~19% cut), parity with rl_2024, identical throughput.",
-    "checkpoint": "experiments/champ_raw_phase/20261027-070349/models/",
+    "checkpoint": "models/deployment/champ_raw_phase/best_model.zip",
     "train_command": "python scripts/train.py --tag champ_raw_phase --obs-mode raw_phase --reward-mode throughput_waiting --curriculum --min-green 30 --max-green 120 --yellow-time 10 --timesteps 500000 --sumo-horizon 20000 --seed 42 --forced-switch-penalty 1 --switch-penalty 15 --anti-starvation-threshold 60 --anti-starvation-penalty 0.25 --reward-scale 100 --reward-clip 200 --queue-pressure-penalty 0 --n-train-envs 8 --n-eval-envs 2 --learning-rate 0.001 --batch-size 256 --n-steps 2048 --n-epochs 10 --ent-coeff 0.1 --gamma 0.99 --no-force-switch-after-max-green"
   }
 }

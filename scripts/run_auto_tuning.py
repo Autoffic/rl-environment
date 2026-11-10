@@ -81,7 +81,7 @@ def load_config(path: pathlib.Path) -> dict:
 def build_experiments(cfg: dict) -> list[dict]:
     """Expand the matrix + extra experiments into a flat list."""
     defaults = cfg["defaults"]
-    matrix = cfg.get("matrix", {})
+    matrix = cfg.get("experiments", {}).get("matrix", {})
     variant_groups = []
     for axis, preset_names in matrix.items():
         key = {
@@ -109,7 +109,7 @@ def build_experiments(cfg: dict) -> list[dict]:
             name = "obs_{observation}_rew_{reward}_env_{environment}".format(**axes)
             experiments.append({"name": name, "overrides": overrides, "sources": sources})
 
-    for extra in cfg.get("extra_experiments", []):
+    for extra in cfg.get("experiments", {}).get("extras", []):
         experiments.append({
             "name": extra["name"],
             "overrides": dict(extra.get("overrides", {})),
@@ -122,7 +122,7 @@ def merged_knobs(cfg: dict, exp: dict) -> dict:
     knobs = dict(cfg["defaults"])
     knobs.update(exp["overrides"])
     # run-shape knobs: experiment overrides win, run section is the fallback
-    run = cfg["run"]
+    run = dict(cfg["run_shape"])
     if "train_timesteps" in knobs:
         knobs["total_timesteps"] = knobs.pop("train_timesteps")
     else:
@@ -141,6 +141,8 @@ def merged_knobs(cfg: dict, exp: dict) -> dict:
 def knob_to_flags(knobs: dict) -> list[str]:
     flags = []
     for key, value in knobs.items():
+        if key.startswith("_"):
+            continue  # metadata fields like _desc are not train.py flags
         if value is None:
             continue  # None = "use the train.py default", never a CLI value
         if key in FLAG_OVERRIDES:
@@ -246,12 +248,12 @@ def main():
     args = p.parse_args()
 
     cfg = load_config(args.config)
-    run_shape = dict(cfg["run"])
+    run_shape = dict(cfg["run_shape"])
     if args.smoke:
         # tiny end-to-end plumbing test: 1 PPO update, 1 eval, 1 route swept
         run_shape.update(train_timesteps=512, sumo_horizon=600,
                          eval_timesteps=300, eval_episodes=2, sweep_horizon=600)
-        cfg["run"] = run_shape
+        cfg["run_shape"] = run_shape
         cfg.setdefault("defaults", {}).update(
             n_train_envs=2, n_eval_envs=1, n_steps=256, batch_size=64,
         )
