@@ -25,6 +25,7 @@ os.environ.setdefault(
 
 import contextlib
 import io
+import statistics
 
 import matplotlib
 
@@ -85,7 +86,7 @@ def parse_tripinfo(path):
 
 
 def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
-            obs_layout="v2026_09", obs_noise=0.0):
+            obs_layout="v2026_09", obs_noise=0.0, seed=None):
     import traffic as tr
 
     tr.OBS_LAYOUT = obs_layout
@@ -109,6 +110,7 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
             traffic_intersection_type="triple",
             model_path=model_path,
             route_file_path=route_path,
+            seed=seed,
         )
 
     prefix = "rl" if use_rl else "no-rl"
@@ -152,6 +154,25 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
     if tripinfo_path.exists():
         tripinfo_path.unlink()
 
+    # per-approach waiting time for fairness metrics
+    approach_waits = {}
+    approach_path = LOGGING_OUTPUT / f"log-output-{prefix}-{uid}.approach-wait.csv"
+    try:
+        with open(approach_path) as fh:
+            r = csv.reader(fh)
+            next(r)  # header
+            for row in r:
+                if row:
+                    approach_waits[row[0]] = {
+                        "mean_wait": float(row[1]),
+                        "max_wait": float(row[2]),
+                    }
+    except FileNotFoundError:
+        pass
+    finally:
+        if approach_path.exists():
+            approach_path.unlink()
+
     return {
         "wait": (sum(waits) / len(waits)) if waits else None,
         "max_green": max_green,
@@ -163,7 +184,56 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
         "dur_mean": dur_c,          # mean travel time, completed trips only
         "completed": completed,     # throughput: trips finished in horizon
         "inserted": inserted,       # total vehicles that entered the network
+        "approach_waits": approach_waits,   # per-approach {W/N/E/S: {mean_wait, max_wait}}
     }
+
+
+def aggregate_results(seed_results):
+    """Aggregate results from multiple seeds: mean ± std for each metric."""
+    if not seed_results:
+        return None
+
+    keys = seed_results[0].keys()
+    aggregated = {}
+    for key in keys:
+        vals = [r[key] for r in seed_results if r.get(key) is not None]
+        if not vals:
+            aggregated[key] = None
+            continue
+        if key == "approach_waits":
+            # Aggregate per-approach metrics across seeds
+            approach_agg = {}
+            for approach in ["W", "N", "E", "S"]:
+                approach_vals = [r.get(approach, {}) for r in vals if r.get(approach)]
+                if approach_vals:
+                    mean_waits = [a.get("mean_wait", 0) for a in approach_vals]
+                    max_waits = [a.get("max_wait", 0) for a in approach_vals]
+                    approach_agg[approach] = {
+                        "mean_wait_mean": sum(mean_waits) / len(mean_waits),
+                        "mean_wait_std": (
+                            statistics.stdev(mean_waits) if len(mean_waits) > 1 else 0.0
+                        ),
+                        "max_wait_mean": sum(max_waits) / len(max_waits),
+                        "max_wait_std": (
+                            statistics.stdev(max_waits) if len(max_waits) > 1 else 0.0
+                        ),
+                    }
+                else:
+                    approach_agg[approach] = {
+                        "mean_wait_mean": 0.0,
+                        "mean_wait_std": 0.0,
+                        "max_wait_mean": 0.0,
+                        "max_wait_std": 0.0,
+                    }
+            aggregated[key] = approach_agg
+        elif isinstance(vals[0], (int, float)):
+            aggregated[key] = {
+                "mean": sum(vals) / len(vals),
+                "std": statistics.stdev(vals) if len(vals) > 1 else 0.0,
+            }
+        else:
+            aggregated[key] = vals[0]
+    return aggregated
 
 
 def parse_args():
@@ -224,6 +294,20 @@ def parse_args():
         help="comma-separated densities to sweep; default: auto-detect from "
              "--routes-dir (works for both the standard and held-out grids)",
     )
+    p.add_argument(
+        "--seeds",
+        type=int,
+        default=1,
+        help="number of random seeds to run per (regime, density, controller); "
+             "results are averaged with std deviation",
+    )
+    p.add_argument(
+        "--no-rl-variants",
+        action="store_true",
+        default=False,
+        help="include no-RL baseline variants: fixed_60 (60s cycle), fixed_90 "
+             "(90s cycle), actuated (SUMO actuated control)",
+    )
     return p.parse_args()
 
 
@@ -251,6 +335,12 @@ def parse_controllers(args):
             ("rl_2026", str(pathlib.Path(args.new_model or NEW_MODEL).resolve()), args.obs_layout),
             ("rl_2024", OLD_MODEL, "v2026_09"),
         ]
+        if args.no_rl_variants:
+            controllers.extend([
+                ("no_rl_actuated", None, "v2026_09"),
+                ("no_rl_fixed_60", None, "v2026_09"),
+                ("no_rl_fixed_90", None, "v2026_09"),
+            ])
     return controllers
 
 
@@ -305,21 +395,29 @@ def main():
             entry = {}
             for name, model_path, layout in controllers:
                 use_rl = model_path is not None
-                entry[name] = run_one(
-                    f"{name}-{regime}-{density}",
-                    use_rl,
-                    route,
-                    model_path,
-                    horizon,
-                    layout,
-                    args.obs_noise,
-                )
+                # Run on multiple seeds and aggregate
+                seed_results = []
+                for seed in range(args.seeds):
+                    result = run_one(
+                        f"{name}-{regime}-{density}-seed{seed}",
+                        use_rl,
+                        route,
+                        model_path,
+                        horizon,
+                        layout,
+                        args.obs_noise,
+                        seed=seed,
+                    )
+                    seed_results.append(result)
+                entry[name] = aggregate_results(seed_results)
             results[regime][density] = entry
-            fmt = lambda d: f"{d['wait']:.1f}" if d and d["wait"] is not None else "NA"
-            mg = lambda d: max(d["max_green"]) if d and d["max_green"] else "NA"
+            fmt = lambda d: (
+                f"{d['mean']:.1f}±{d['std']:.1f}"
+                if d and isinstance(d, dict) and d.get("mean") is not None
+                else "NA"
+            )
             waits = "  ".join(f"{n}={fmt(entry[n])}" for n in names)
-            maxgs = " ".join(f"{n[:6]}={mg(entry[n])}" for n in names)
-            print(f"    {waits}  | maxg {maxgs}", flush=True)
+            print(f"    {waits}", flush=True)
 
     # dump csv: regime,density,<controllers...>,ratio_<c>/<base>...
     with open(out_dir / "results.csv", "w") as f:
@@ -329,15 +427,22 @@ def main():
         for regime in regimes:
             for density in densities:
                 r = results[regime][density]
-                base_w = r[base]["wait"] if r.get(base) else None
+                base_w = r[base]["wait"]["mean"] if r.get(base) and r[base].get("wait") else None
                 row = [regime, density] + [
-                    r[n]["wait"] if r.get(n) and r[n]["wait"] is not None else "" for n in names
+                    f"{r[n]['wait']['mean']:.1f}±{r[n]['wait']['std']:.1f}"
+                    if r.get(n) and r[n].get("wait") and r[n]["wait"].get("mean") is not None
+                    else ""
+                    for n in names
                 ]
                 for n in names:
                     if n == base:
                         continue
-                    cw = r[n]["wait"] if r.get(n) and r[n]["wait"] is not None else None
-                    row.append(f"{cw / base_w:.3f}" if (base_w and cw) else "")
+                    cw = r[n]["wait"] if r.get(n) and r[n].get("wait") else None
+                    row.append(
+                        f"{cw['mean'] / base_w:.3f}"
+                        if (base_w and cw and cw.get("mean") is not None)
+                        else ""
+                    )
                 w.writerow(row)
 
     # per-phase max green duration + switch counts (deep-dive data)
@@ -368,12 +473,17 @@ def main():
                     d = results[regime][density].get(n)
                     if not d:
                         continue
-                    fmt = lambda k: (f"{d[k]:.2f}" if d.get(k) is not None else "")
+                    fmt = lambda k: (
+                        f"{d[k]['mean']:.2f}"
+                        if d.get(k) and d[k].get("mean") is not None
+                        else ""
+                    )
                     w.writerow([
                         regime, density, n, fmt("wait"),
                         fmt("tl_mean"), fmt("tl_comp_mean"),
                         fmt("tw_mean"), fmt("tw_comp_mean"), fmt("dur_mean"),
-                        d.get("completed", ""), d.get("inserted", ""),
+                        d.get("completed", {}).get("mean", "") if d.get("completed") else "",
+                        d.get("inserted", {}).get("mean", "") if d.get("inserted") else "",
                     ])
 
     # per-controller summary: unweighted + demand-weighted (by density) means
@@ -384,8 +494,12 @@ def main():
             for regime in regimes:
                 for density in densities:
                     d = results[regime][density].get(n)
-                    if d and d.get(metric) is not None:
-                        vals.append((float(density), d[metric]))
+                    if d and d.get(metric):
+                        val = d[metric]
+                        if isinstance(val, dict):
+                            val = val.get("mean")
+                        if val is not None:
+                            vals.append((float(density), val))
             if not vals:
                 out.append("")
                 continue
@@ -402,12 +516,18 @@ def main():
                     "tw_mean", "tw_comp_mean", "dur_mean",
                     "completed_total", "inserted_total",
                     "wait_demand_weighted", "tl_demand_weighted"])
-        totals = {
-            n: tuple(sum(results[rg][d][n].get(k, 0) or 0
-                         for rg in regimes for d in densities)
-                     for k in ("completed", "inserted"))
-            for n in names
-        }
+        totals = {}
+        for n in names:
+            totals[n] = [0, 0]
+            for rg in regimes:
+                for density in densities:
+                    d = results[rg][density].get(n)
+                    if d:
+                        for ki, k in enumerate(("completed", "inserted")):
+                            val = d.get(k, {})
+                            if isinstance(val, dict):
+                                val = val.get("mean", 0) or 0
+                            totals[n][ki] += val or 0
         for i, n in enumerate(names):
             w.writerow([
                 n,
@@ -417,6 +537,28 @@ def main():
                 totals[n][0], totals[n][1],
                 agg("wait", True)[i], agg("tl_mean", True)[i],
             ])
+
+    # per-approach waiting time for fairness analysis
+    with open(out_dir / "approach_waits.csv", "w") as f:
+        w = csv.writer(f)
+        w.writerow(["regime", "density", "controller", "approach",
+                    "mean_wait_mean", "mean_wait_std",
+                    "max_wait_mean", "max_wait_std"])
+        for regime in regimes:
+            for density in densities:
+                for n in names:
+                    d = results[regime][density].get(n)
+                    if not d or not d.get("approach_waits"):
+                        continue
+                    for approach in ["W", "N", "E", "S"]:
+                        aw = d["approach_waits"].get(approach, {})
+                        w.writerow([
+                            regime, density, n, approach,
+                            f"{aw.get('mean_wait_mean', 0):.4f}",
+                            f"{aw.get('mean_wait_std', 0):.4f}",
+                            f"{aw.get('max_wait_mean', 0):.4f}",
+                            f"{aw.get('max_wait_std', 0):.4f}",
+                        ])
 
     # plot: row 1 waits, row 2 ratio vs base, row 3 max green duration
     palette = ["black", "tab:red", "tab:blue", "tab:green", "tab:orange", "tab:purple", "tab:brown"]
@@ -430,9 +572,9 @@ def main():
             xs, ys = [], []
             for d in densities:
                 r = results[regime][d].get(n)
-                if r and r["wait"] is not None:
-                    xs.append(d)
-                    ys.append(r["wait"])
+                if r and r.get("wait") and r["wait"].get("mean") is not None:
+                    xs.append(float(d))
+                    ys.append(float(r["wait"]["mean"]))
             ax.plot(xs, ys, "o-", color=c, label=n)
         ax.set_xlabel("density (veh/s)")
         ax.set_ylabel("mean wait/action")
@@ -446,11 +588,11 @@ def main():
             xs, ys = [], []
             for d in densities:
                 r = results[regime][d]
-                base_w = r[base]["wait"] if r.get(base) else None
-                rl_w = r[n]["wait"] if r.get(n) else None
+                base_w = r[base]["wait"]["mean"] if r.get(base) and r[base].get("wait") else None
+                rl_w = r[n]["wait"]["mean"] if r.get(n) and r[n].get("wait") else None
                 if base_w and rl_w:
-                    xs.append(d)
-                    ys.append(rl_w / base_w)
+                    xs.append(float(d))
+                    ys.append(float(rl_w / base_w))
             ax.plot(xs, ys, "o-", color=colors[n], label=f"{n}/{base}")
         ax.axhline(0.75, color="green", ls=":", lw=1)
         ax.set_xlabel("density (veh/s)")
@@ -465,9 +607,12 @@ def main():
             xs, ys = [], []
             for d in densities:
                 r = results[regime][d].get(n)
-                if r and r["max_green"]:
-                    xs.append(d)
-                    ys.append(max(r["max_green"]))
+                if r and r.get("max_green"):
+                    mg = r["max_green"]
+                    mg_val = mg["mean"] if isinstance(mg, dict) and mg.get("mean") is not None else (max(mg) if isinstance(mg, list) else None)
+                    if mg_val is not None:
+                        xs.append(float(d))
+                        ys.append(float(mg_val))
             ax.plot(xs, ys, "o-", color=c, label=n)
         ax.axhline(30, color="gray", ls="--", lw=1)
         ax.set_xlabel("density (veh/s)")
@@ -480,9 +625,9 @@ def main():
             xs, ys = [], []
             for d in densities:
                 r = results[regime][d].get(n)
-                if r and r.get("tl_mean") is not None:
-                    xs.append(d)
-                    ys.append(r["tl_mean"])
+                if r and r.get("tl_mean") and r["tl_mean"].get("mean") is not None:
+                    xs.append(float(d))
+                    ys.append(float(r["tl_mean"]["mean"]))
             ax.plot(xs, ys, "o-", color=colors[n], label=n)
         ax.set_xlabel("density (veh/s)")
         ax.set_ylabel("mean timeLoss (s/veh, all inserted)")
@@ -494,9 +639,9 @@ def main():
             xs, ys = [], []
             for d in densities:
                 r = results[regime][d].get(n)
-                if r and r.get("completed") is not None:
-                    xs.append(d)
-                    ys.append(r["completed"])
+                if r and r.get("completed") and r["completed"].get("mean") is not None:
+                    xs.append(float(d))
+                    ys.append(float(r["completed"]["mean"]))
             ax.plot(xs, ys, "o-", color=colors[n], label=n)
         ax.set_xlabel("density (veh/s)")
         ax.set_ylabel("trips completed")

@@ -26,7 +26,6 @@
     "HISTORY: failed configs (fraction obs, aug18, emission/speed rewards, starvation)",
     "were pruned 2026-11-07. Full history stays in git + tuning_logs/master_comparison.csv + sweep_results/*/leaderboard.csv."
   ],
-
   "run_shape": {
     "train_timesteps": 500000,
     "sumo_horizon": 20000,
@@ -35,7 +34,6 @@
     "sweep_horizon": 2000,
     "seed": 42
   },
-
   "defaults": {
     "obs_mode": null,
     "reward_mode": "throughput_waiting",
@@ -68,7 +66,6 @@
     "use_vecnormalize": true,
     "vecnorm_clip_reward": 10.0
   },
-
   "observation_variants": {
     "raw_2024": {
       "_desc": "2024 baseline: 12 raw lane counts",
@@ -83,7 +80,6 @@
       "obs_mode": "spec25"
     }
   },
-
   "reward_variants": {
     "waiting_2024": {
       "_desc": "2024 baseline reward: -mean waiting time per vehicle",
@@ -120,7 +116,6 @@
       "yellow_time": 10
     }
   },
-
   "env_variants": {
     "forced_switch": {
       "_desc": "Force a switch when a phase is held past max_green",
@@ -140,12 +135,18 @@
       "curriculum": false
     }
   },
-
   "experiments": {
     "matrix": {
-      "observation": ["raw_2024", "raw_phase"],
-      "reward": ["throughput_current"],
-      "environment": ["curriculum"]
+      "observation": [
+        "raw_2024",
+        "raw_phase"
+      ],
+      "reward": [
+        "throughput_current"
+      ],
+      "environment": [
+        "curriculum"
+      ]
     },
     "extras": [
       {
@@ -169,10 +170,43 @@
           "force_switch_after_max_green": false,
           "queue_pressure_penalty": 0.2
         }
+      },
+      {
+        "name": "champ_final",
+        "overrides": {
+          "obs_mode": "raw_phase",
+          "reward_mode": "throughput_waiting",
+          "curriculum": true,
+          "sumo_horizon": 20000,
+          "force_switch_after_max_green": false,
+          "forced_switch_penalty": 1,
+          "switch_penalty": 15,
+          "anti_starvation_threshold": 60,
+          "anti_starvation_penalty": 0.25,
+          "queue_pressure_penalty": 0.2,
+          "reward_clip": 200,
+          "base_seed": 43
+        }
+      },
+      {
+        "name": "champ_raw_phase_seed43",
+        "overrides": {
+          "obs_mode": "raw_phase",
+          "reward_mode": "throughput_waiting",
+          "curriculum": true,
+          "sumo_horizon": 20000,
+          "force_switch_after_max_green": false,
+          "forced_switch_penalty": 1,
+          "switch_penalty": 15,
+          "anti_starvation_threshold": 60,
+          "anti_starvation_penalty": 0.25,
+          "queue_pressure_penalty": 0,
+          "reward_clip": 200,
+          "base_seed": 43
+        }
       }
     ]
   },
-
   "sweep": {
     "horizon": 2000,
     "baseline_controllers": {
@@ -180,7 +214,6 @@
       "rl_2024": "models/2024-08-05 21_20_54.921009-TrafficIntersection-TripleLaneGUI-ppo/best_model.zip"
     }
   },
-
   "deployment": {
     "name": "champ_raw_phase",
     "_desc": "Production checkpoint: raw_phase obs + throughput_waiting reward + curriculum, 500k steps. Held-out delay ratio 0.805 vs no-RL (~19% cut), parity with rl_2024, identical throughput.",

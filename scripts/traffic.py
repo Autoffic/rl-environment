@@ -99,6 +99,13 @@ from custom_gym.envs.custom_env_dir.TrafficIntersectionEnvTripleLaneGUI import (
 # (deployment robustness studies; 0 = exact sim counts)
 OBS_NOISE = 0.0
 
+# no-RL variant override: set by sweep.py to test different baseline controllers
+#   None   -> default SUMO fixed cycle
+#   "actuated" -> SUMO actuated control program
+#   "fixed_60" -> fixed cycle 60s
+#   "fixed_90" -> fixed cycle 90s
+NO_RL_VARIANT = None
+
 # constants
 TRAFFIC_INTERSECTION_TYPE = "triple"
 TOTAL_TIMESTEPS = 100000  # This is the sumo timestep which is somewhat independent of steps taken by model in simulation
@@ -209,7 +216,7 @@ def _spec_build_observation(
     return obs
 
 
-def run(use_rl: bool = False, connection_label=None, unique_identifier: str | None = None, total_timesteps: int | None = None):
+def run(use_rl: bool = False, connection_label=None, unique_identifier: str | None = None, total_timesteps: int | None = None, approach_waiting_samples: dict | None = None):
     global LOG_TO_FILE, LOG_WAITING_TIME
 
     horizon = total_timesteps if total_timesteps is not None else TOTAL_TIMESTEPS
@@ -292,6 +299,19 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                     traci.trafficlight.setPhase(junction_with_lights, 4)
                     traci.addStepListener(step_listener)
 
+                    # set no-RL variant: different baseline controllers
+                    if NO_RL_VARIANT == "actuated":
+                        try:
+                            traci.trafficlight.setProgram(
+                                junction_with_lights, "actuated"
+                            )
+                        except Exception:
+                            pass  # fall back to default program
+                    elif NO_RL_VARIANT == "fixed_60":
+                        _set_fixed_cycle_program(junction_with_lights, 60)
+                    elif NO_RL_VARIANT == "fixed_90":
+                        _set_fixed_cycle_program(junction_with_lights, 90)
+
                 traci.simulationStep()
                 step = traci.simulation.getTime()
                 continue
@@ -335,14 +355,26 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                 
                 with open(output_file, "a") as csv_file:
                     csv_file.write(f"{current_time},{waiting_time}\n")
+                
+                # per-approach waiting time for fairness metrics
+                for approach, lanes in APPROACH_LANES.items():
+                    approach_wait = sum(
+                        traci.lane.getWaitingTime(lane) for lane in lanes
+                    ) / len(lanes)
+                    approach_waiting_samples[approach].append(approach_wait)
             
             # clearing the vehicle ids to keep proper track of vehicle ids between steps for waiting time calculation
             step_listener.clear_last_step_vehicle_ids()
-
+            
             # Turning green light for the predefined period of time
             delta_green_time = 0
+            effective_min_green = MIN_GREEN_TIME
+            if NO_RL_VARIANT == "fixed_60":
+                effective_min_green = 5   # 4*5 + 4*10 = 60s cycle
+            elif NO_RL_VARIANT == "fixed_90":
+                effective_min_green = 12  # 4*12 + 4*10 = 88s (~90s)
             
-            while delta_green_time < MIN_GREEN_TIME:
+            while delta_green_time < effective_min_green:
                 traci.simulationStep()
                 delta_green_time += 1
 
@@ -541,6 +573,13 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                 with open(output_file, "a") as csv_file:
                     csv_file.write(f"{current_time},{waiting_time}\n")
 
+                # per-approach waiting time for fairness metrics
+                for approach, lanes in APPROACH_LANES.items():
+                    approach_wait = sum(
+                        traci.lane.getWaitingTime(lane) for lane in lanes
+                    ) / len(lanes)
+                    approach_waiting_samples[approach].append(approach_wait)
+
             # clearing the vehicle ids to keep proper track of vehicle ids between steps for waiting time calculation
             step_listener.clear_last_step_vehicle_ids()
 
@@ -602,6 +641,32 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                     f"{step_listener.switch_count_per_phase[phase]}\n"
                 )
 
+        # write per-approach waiting time statistics for fairness
+        approach_output_file = (
+            output_file.rsplit(".waiting-time.csv", 1)[0] + ".approach-wait.csv"
+        )
+        with open(approach_output_file, "w") as f:
+            f.write("approach,mean_waiting_time_s,max_waiting_time_s\n")
+            for approach in ["W", "N", "E", "S"]:
+                samples = approach_waiting_samples[approach]
+                if samples:
+                    mean_wait = sum(samples) / len(samples)
+                    max_wait = max(samples)
+                else:
+                    mean_wait = 0.0
+                    max_wait = 0.0
+                f.write(f"{approach},{mean_wait:.4f},{max_wait:.4f}\n")
+
+
+
+# Approach mapping: lane prefix → approach name
+# LANES_IN order: E0_0, E0_1, E0_2 (W), -E1_0, -E1_1, -E1_2 (N), -E2_0, -E2_1, -E2_2 (E), -E3_0, -E3_1, -E3_2 (S)
+APPROACH_LANES = {
+    "W": ["E0_0", "E0_1", "E0_2"],
+    "N": ["-E1_0", "-E1_1", "-E1_2"],
+    "E": ["-E2_0", "-E2_1", "-E2_2"],
+    "S": ["-E3_0", "-E3_1", "-E3_2"],
+}
 
 
 def start_logging(
@@ -615,11 +680,25 @@ def start_logging(
     traffic_intersection_type: str = TRAFFIC_INTERSECTION_TYPE,
     model_path: str | Path = model_path,
     route_file_path: str | Path | None = None,
+    seed: int | None = None,
 ) -> Path | None:
     global net_file, route_file, sumocfg_file, additional_file_rl, additional_file_no_rl, logging_output_folder
 
     if route_file_path is not None:
         route_file = str(route_file_path)
+
+    if log_to_file and log_percentage_vehicle_passing:
+        output_file = (
+            Path(
+                str(logging_output_folder)
+                + f"/log-output-{'rl' if use_rl else 'no-rl'}-{unique_identifier}.xml"
+            )
+            .resolve()
+            .__str__()
+        )
+
+    # per-approach waiting time samples for fairness metrics
+    approach_waiting_samples: dict[str, list[float]] = {a: [] for a in APPROACH_LANES}
 
     if log_to_file and log_percentage_vehicle_passing:
         output_file = (
@@ -674,47 +753,32 @@ def start_logging(
 
     # this is the normal way of using traci. sumo is started as a
     # subprocess and then the python script connects and runs
+    sumo_cmd = [
+        sumoBinary,
+        "-n",
+        str(net_file),
+        "-r",
+        str(route_file),
+        "--time-to-teleport",
+        time_to_teleport,
+        "--tripinfo-output",
+        tripinfo_file,
+        "--tripinfo-output.write-unfinished",
+    ]
+    if seed is not None:
+        sumo_cmd += ["--seed", str(seed)]
     if log_to_file and log_percentage_vehicle_passing:
-        traci.start(
-            [
-                sumoBinary,
-                "-n",
-                str(net_file),
-                "-r",
-                str(route_file),
-                "--time-to-teleport",
-                time_to_teleport,
-                "--tripinfo-output",
-                tripinfo_file,
-                "--tripinfo-output.write-unfinished",
-                "-a",
-                str(additional_file_rl if use_rl else additional_file_no_rl),
-            ],
-            label=connection_label,
-        )
+        sumo_cmd += ["-a", str(additional_file_rl if use_rl else additional_file_no_rl)]
+        traci.start(sumo_cmd, label=connection_label)
     else:
-        traci.start(
-            [
-                sumoBinary,
-                "-n",
-                str(net_file),
-                "-r",
-                str(route_file),
-                "--time-to-teleport",
-                time_to_teleport,
-                "--tripinfo-output",
-                tripinfo_file,
-                "--tripinfo-output.write-unfinished",
-            ],
-            label=connection_label,
-        )
+        traci.start(sumo_cmd, label=connection_label)
 
     # load the model inside this process so --model-path (set in the parent)
     # is honored even under forkserver/spawn where the module is re-imported
     if use_rl:
         load_model(model_path)
 
-    run(use_rl=use_rl, connection_label=connection_label, unique_identifier=unique_identifier, total_timesteps=total_timesteps)
+    run(use_rl=use_rl, connection_label=connection_label, unique_identifier=unique_identifier, total_timesteps=total_timesteps, approach_waiting_samples=approach_waiting_samples)
 
     if connection_label is not None and ("LIBSUMO_AS_TRACI" not in os.environ or os.environ["LIBSUMO_AS_TRACI"] != "1"):
         traci.switch(connection_label)
