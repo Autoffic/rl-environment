@@ -169,6 +169,210 @@ def load_model(path: str | Path = model_path):
     model = PPO.load(str(path))
 
 
+# ---------------------------------------------------------------------------
+# No-RL controller implementations (no reinforcement learning required)
+# These are evaluated as baselines against the RL agents.
+# ---------------------------------------------------------------------------
+
+# Lane order for triple intersection: 12 lanes total
+LANES_IN = [
+    "E0_0", "E0_1", "E0_2",   # West approach
+    "-E1_0", "-E1_1", "-E1_2", # North approach
+    "-E2_0", "-E2_1", "-E2_2", # East approach
+    "-E3_0", "-E3_1", "-E3_2", # South approach
+]
+
+# Approach -> lanes mapping for pressure calculation
+APPROACH_LANES_MAP = {
+    "W": ["E0_0", "E0_1", "E0_2"],
+    "N": ["-E1_0", "-E1_1", "-E1_2"],
+    "E": ["-E2_0", "-E2_1", "-E2_2"],
+    "S": ["-E3_0", "-E3_1", "-E3_2"],
+}
+
+# Phase -> served lanes mapping (which lanes get green during each phase)
+# Phase 0: E0_1, E0_2, -E2_1, -E2_2 (West inner + East inner)
+# Phase 1: -E1_1, -E1_2, -E3_1, -E3_2 (North inner + South inner)
+# Phase 2: E0_0, E0_2, -E2_0, -E2_2 (West outer + East outer)
+# Phase 3: -E1_0, -E1_2, -E3_0, -E3_2 (North outer + South outer)
+PHASE_SERVED_LANES = {
+    0: ["E0_1", "E0_2", "-E2_1", "-E2_2"],
+    1: ["-E1_1", "-E1_2", "-E3_1", "-E3_2"],
+    2: ["E0_0", "E0_2", "-E2_0", "-E2_2"],
+    3: ["-E1_0", "-E1_2", "-E3_0", "-E3_2"],
+}
+
+# Max pressure: pressure = halting(incoming) - halting(outgoing) per phase
+PHASE_LINKS = {
+    0: (["E0_1", "E0_2"], ["-E2_1", "-E2_2"]),   # W incoming -> E outgoing
+    1: (["-E1_1", "-E1_2"], ["-E3_1", "-E3_2"]), # N incoming -> S outgoing
+    2: ["E0_0", "E0_2", "-E2_0", "-E2_2"],       # mixed
+    3: ["-E1_0", "-E1_2", "-E3_0", "-E3_2"],     # mixed
+}
+
+
+def _get_lane_halting_counts(conn, lanes: list[str]) -> dict:
+    """Get halting vehicle counts for given lanes."""
+    counts = {}
+    for lane in lanes:
+        try:
+            counts[lane] = traci.lane.getLastStepHaltingNumber(lane)
+        except Exception:
+            counts[lane] = 0
+    return counts
+
+
+def _get_approach_halting_counts(conn) -> dict:
+    """Get total halting count per approach."""
+    counts = {}
+    for approach, lanes in APPROACH_LANES_MAP.items():
+        total = 0
+        for lane in lanes:
+            try:
+                total += traci.lane.getLastStepHaltingNumber(lane)
+            except Exception:
+                pass
+        counts[approach] = total
+    return counts
+
+
+def _set_fixed_cycle_program(junction: str, cycle_seconds: int):
+    """Set a fixed-cycle traffic light program with equal green splits.
+    
+    Args:
+        junction: SUMO junction ID
+        cycle_seconds: Total cycle length in seconds. Green = (cycle - 4*yellow)/4
+    """
+    yellow = YELLOW_TIME  # 10 seconds per yellow
+    green_per_phase = max(5, (cycle_seconds - 4 * yellow) // 4)
+    
+    phases = []
+    for p in range(4):
+        # Green phase
+        phases.append(traci.trafficlight.Phase(green_per_phase, "GGGrrrGGGrrrGGGrrr"))
+        # Yellow phase
+        phases.append(traci.trafficlight.Phase(yellow, "yyyyrrryyyy rrryyy"))
+    
+    try:
+        logic = traci.trafficlight.Logic(
+            id="custom_fixed",
+            programID="custom_fixed",
+            type=0,
+            currentPhaseIndex=0,
+            phases=phases
+        )
+        traci.trafficlight.setProgramLogics(junction, [logic])
+        traci.trafficlight.setProgram(junction, "custom_fixed")
+    except Exception as e:
+        print(f"Warning: Could not set fixed cycle program: {e}")
+
+
+def _apply_max_pressure(conn, junction: str, current_phase: int) -> int:
+    """Apply max-pressure control: choose phase with max (incoming_halting - outgoing_halting).
+    
+    Returns the next phase index.
+    """
+    best_phase = current_phase
+    best_pressure = -float('inf')
+    
+    for phase in range(4):
+        try:
+            incoming_lanes = PHASE_SERVED_LANES.get(phase, [])
+            incoming_halting = sum(
+                traci.lane.getLastStepHaltingNumber(lane) for lane in incoming_lanes
+            )
+            
+            # Outgoing lanes are the opposing approach
+            if phase == 0:  # W -> E
+                outgoing_lanes = ["-E2_0", "-E2_1", "-E2_2"]
+            elif phase == 1:  # N -> S
+                outgoing_lanes = ["-E3_0", "-E3_1", "-E3_2"]
+            elif phase == 2:  # E -> W (partial)
+                outgoing_lanes = ["E0_0", "E0_1", "E0_2"]
+            elif phase == 3:  # S -> N (partial)
+                outgoing_lanes = ["-E1_0", "-E1_1", "-E1_2"]
+            else:
+                outgoing_lanes = []
+            
+            outgoing_halting = sum(
+                traci.lane.getLastStepHaltingNumber(lane) for lane in outgoing_lanes
+            )
+            
+            pressure = incoming_halting - outgoing_halting
+            if pressure > best_pressure:
+                best_pressure = pressure
+                best_phase = phase
+        except Exception:
+            continue
+    
+    return best_phase
+
+
+def _apply_longest_queue(conn, junction: str, current_phase: int) -> int:
+    """Apply longest-queue-first control: switch to phase serving longest queue.
+    
+    Returns the next phase index.
+    """
+    best_phase = current_phase
+    best_queue = -1
+    
+    for phase in range(4):
+        try:
+            lanes = PHASE_SERVED_LANES.get(phase, [])
+            queue = sum(
+                traci.lane.getLastStepHaltingNumber(lane) for lane in lanes
+            )
+            if queue > best_queue:
+                best_queue = queue
+                best_phase = phase
+        except Exception:
+            continue
+    
+    return best_phase
+
+
+def _apply_no_rl_controller(conn, junction: str, current_phase: int, variant: str) -> int:
+    """Apply the selected no-RL controller and return the next phase.
+    
+    Args:
+        conn: traci connection
+        junction: junction ID
+        current_phase: current phase index (0-3)
+        variant: controller variant string
+    
+    Returns:
+        next phase index
+    """
+    if variant is None or variant == "default":
+        # Default SUMO fixed cycle - keep current phase
+        return current_phase
+    
+    elif variant == "fixed_30":
+        _set_fixed_cycle_program(junction, 30)
+        return current_phase
+    
+    elif variant == "fixed_60":
+        _set_fixed_cycle_program(junction, 60)
+        return current_phase
+    
+    elif variant == "fixed_90":
+        _set_fixed_cycle_program(junction, 90)
+        return current_phase
+    
+    elif variant == "fixed_120":
+        _set_fixed_cycle_program(junction, 120)
+        return current_phase
+    
+    elif variant == "max_pressure":
+        return _apply_max_pressure(conn, junction, current_phase)
+    
+    elif variant == "longest_queue":
+        return _apply_longest_queue(conn, junction, current_phase)
+    
+    else:
+        return current_phase
+
+
 def _spec_collect_arrivals(arrived: list) -> None:
     """Per simulated second: count vehicles inserted on each approach's first
     edge (getDepartedIDList + getRoadID, mapped E0->W, -E1->N, -E2->E, -E3->S).
@@ -216,7 +420,7 @@ def _spec_build_observation(
     return obs
 
 
-def run(use_rl: bool = False, connection_label=None, unique_identifier: str | None = None, total_timesteps: int | None = None, approach_waiting_samples: dict | None = None):
+def run(use_rl: bool = False, connection_label=None, unique_identifier: str | int = None, total_timesteps: int | None = None, approach_waiting_samples: dict | None = None, no_rl_variant: str | None = None):
     global LOG_TO_FILE, LOG_WAITING_TIME
 
     horizon = total_timesteps if total_timesteps is not None else TOTAL_TIMESTEPS
@@ -373,10 +577,29 @@ def run(use_rl: bool = False, connection_label=None, unique_identifier: str | No
                 effective_min_green = 5   # 4*5 + 4*10 = 60s cycle
             elif NO_RL_VARIANT == "fixed_90":
                 effective_min_green = 12  # 4*12 + 4*10 = 88s (~90s)
+            elif NO_RL_VARIANT == "fixed_30":
+                effective_min_green = 2   # 4*2 + 4*10 = 48s (~30s)
+            elif NO_RL_VARIANT == "fixed_120":
+                effective_min_green = 17  # 4*17 + 4*10 = 108s (~120s)
+            elif NO_RL_VARIANT == "max_pressure":
+                # For max_pressure, use shorter green to allow more switches
+                effective_min_green = 10
+            elif NO_RL_VARIANT == "longest_queue":
+                effective_min_green = 10
             
             while delta_green_time < effective_min_green:
                 traci.simulationStep()
                 delta_green_time += 1
+
+            # For dynamic controllers (max_pressure, longest_queue),
+            # decide the next phase based on current traffic conditions
+            if NO_RL_VARIANT in ("max_pressure", "longest_queue"):
+                current_phase = traci.trafficlight.getPhase(junction_with_lights) // 2
+                next_phase = _apply_no_rl_controller(
+                    traci, junction_with_lights, current_phase, NO_RL_VARIANT
+                )
+                if next_phase != current_phase:
+                    traci.trafficlight.setPhase(junction_with_lights, next_phase * 2)
 
             step = traci.simulation.getTime()
     else:
@@ -681,6 +904,7 @@ def start_logging(
     model_path: str | Path = model_path,
     route_file_path: str | Path | None = None,
     seed: int | None = None,
+    no_rl_variant: str | None = None,
 ) -> Path | None:
     global net_file, route_file, sumocfg_file, additional_file_rl, additional_file_no_rl, logging_output_folder
 
@@ -778,7 +1002,18 @@ def start_logging(
     if use_rl:
         load_model(model_path)
 
-    run(use_rl=use_rl, connection_label=connection_label, unique_identifier=unique_identifier, total_timesteps=total_timesteps, approach_waiting_samples=approach_waiting_samples)
+    # Set the no-RL variant globally for the run() function
+    global NO_RL_VARIANT
+    NO_RL_VARIANT = no_rl_variant
+
+    run(
+        use_rl=use_rl,
+        connection_label=connection_label,
+        unique_identifier=unique_identifier,
+        total_timesteps=total_timesteps,
+        approach_waiting_samples=approach_waiting_samples,
+        no_rl_variant=no_rl_variant,
+    )
 
     if connection_label is not None and ("LIBSUMO_AS_TRACI" not in os.environ or os.environ["LIBSUMO_AS_TRACI"] != "1"):
         traci.switch(connection_label)

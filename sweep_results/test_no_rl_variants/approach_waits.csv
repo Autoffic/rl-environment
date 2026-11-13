@@ -1,0 +1,5 @@
+regime,density,controller,approach,mean_wait_mean,mean_wait_std,max_wait_mean,max_wait_std
+uniform,0.2,rl_2024,W,0.0000,0.0000,0.0000,0.0000
+uniform,0.2,rl_2024,N,0.0000,0.0000,0.0000,0.0000
+uniform,0.2,rl_2024,E,0.0000,0.0000,0.0000,0.0000
+uniform,0.2,rl_2024,S,0.0000,0.0000,0.0000,0.0000

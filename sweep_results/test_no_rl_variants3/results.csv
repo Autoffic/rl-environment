@@ -1,0 +1,2 @@
+regime,density,rl_2024,no_rl_fixed_30,no_rl_fixed_60,no_rl_fixed_90,no_rl_fixed_120,no_rl_actuated,no_rl_max_pressure,no_rl_longest_queue,ratio_no_rl_fixed_30/rl_2024,ratio_no_rl_fixed_60/rl_2024,ratio_no_rl_fixed_90/rl_2024,ratio_no_rl_fixed_120/rl_2024,ratio_no_rl_actuated/rl_2024,ratio_no_rl_max_pressure/rl_2024,ratio_no_rl_longest_queue/rl_2024
+uniform,0.2,378.6±41.5,282.6±8.7,291.6±8.9,329.9±9.4,339.1±10.0,1849.3±9.8,963.5±19.9,1312.4±4.2,0.746,0.770,0.871,0.896,4.885,2.545,3.466

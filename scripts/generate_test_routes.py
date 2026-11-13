@@ -61,18 +61,21 @@ VTYPES = """\
 """
 
 
-def generate_test_routes(horizon: int = HORIZON, seed: int = 42,
+def generate_test_routes(horizon: int = HORIZON, seeds: list[int] | None = None,
                          densities: list[float] | None = None,
                          out_dir: pathlib.Path | None = None) -> list[pathlib.Path]:
     out = out_dir if out_dir is not None else OUTPUT_DIR
     out.mkdir(parents=True, exist_ok=True)
     paths = []
-    random.seed(seed)
-    for regime, weights in REGIMES.items():
-        for density in (densities if densities is not None else DENSITIES):
-            path = out / f"{regime}-{density}.rou.xml"
-            _write_route(path, weights, density, horizon)
-            paths.append(path)
+    if seeds is None:
+        seeds = [42]  # default single seed for backward compatibility
+    for seed in seeds:
+        random.seed(seed)
+        for regime, weights in REGIMES.items():
+            for density in (densities if densities is not None else DENSITIES):
+                path = out / f"{regime}-{density}-seed{seed}.rou.xml"
+                _write_route(path, weights, density, horizon)
+                paths.append(path)
     return paths
 
 
@@ -102,9 +105,12 @@ if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument("--densities", type=str, default=",".join(str(d) for d in DENSITIES))
+    p.add_argument("--seeds", type=str, default="42",
+                   help="comma-separated seeds for route generation (e.g. '42,43,44')")
     p.add_argument("--out-dir", type=pathlib.Path, default=None)
     args = p.parse_args()
     dens = [float(d) for d in args.densities.split(",") if d.strip()]
-    generated = generate_test_routes(densities=dens, out_dir=args.out_dir)
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    generated = generate_test_routes(densities=dens, seeds=seeds, out_dir=args.out_dir)
     for pth in generated:
         print(pth)

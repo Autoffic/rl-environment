@@ -86,12 +86,13 @@ def parse_tripinfo(path):
 
 
 def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
-            obs_layout="v2026_09", obs_noise=0.0, seed=None):
+            obs_layout="v2026_09", obs_noise=0.0, seed=None,
+            no_rl_variant=None):
     import traffic as tr
 
     tr.OBS_LAYOUT = obs_layout
     tr.OBS_NOISE = obs_noise
-    tr.LOG_TO_FILE = True
+    tr.NO_RL_VARIANT = no_rl_variant
     tr.LOG_WAITING_TIME = True
     tr.use_gui = False
     tr.CONVERT_LOG_TO_CSV = False
@@ -111,6 +112,7 @@ def run_one(tag, use_rl, route_path, model_path=None, horizon=HORIZON,
             model_path=model_path,
             route_file_path=route_path,
             seed=seed,
+            no_rl_variant=no_rl_variant,
         )
 
     prefix = "rl" if use_rl else "no-rl"
@@ -305,8 +307,9 @@ def parse_args():
         "--no-rl-variants",
         action="store_true",
         default=False,
-        help="include no-RL baseline variants: fixed_60 (60s cycle), fixed_90 "
-             "(90s cycle), actuated (SUMO actuated control)",
+        help="include no-RL baseline variants: fixed_30, fixed_60, fixed_90, "
+             "fixed_120 (fixed cycle), actuated (SUMO actuated control), "
+             "max_pressure (pressure-based), longest_queue (queue-based)",
     )
     return p.parse_args()
 
@@ -335,12 +338,21 @@ def parse_controllers(args):
             ("rl_2026", str(pathlib.Path(args.new_model or NEW_MODEL).resolve()), args.obs_layout),
             ("rl_2024", OLD_MODEL, "v2026_09"),
         ]
-        if args.no_rl_variants:
-            controllers.extend([
-                ("no_rl_actuated", None, "v2026_09"),
-                ("no_rl_fixed_60", None, "v2026_09"),
-                ("no_rl_fixed_90", None, "v2026_09"),
-            ])
+
+    # Always add no-RL variants if requested
+    if args.no_rl_variants:
+        existing_names = {c[0] for c in controllers}
+        for name, path, layout in [
+            ("no_rl_fixed_30", None, "v2026_09"),
+            ("no_rl_fixed_60", None, "v2026_09"),
+            ("no_rl_fixed_90", None, "v2026_09"),
+            ("no_rl_fixed_120", None, "v2026_09"),
+            ("no_rl_actuated", None, "v2026_09"),
+            ("no_rl_max_pressure", None, "v2026_09"),
+            ("no_rl_longest_queue", None, "v2026_09"),
+        ]:
+            if name not in existing_names:
+                controllers.append((name, path, layout))
     return controllers
 
 
@@ -388,28 +400,42 @@ def main():
     results = {r: {} for r in regimes}
     for regime in regimes:
         for density in densities:
-            route = args.routes_dir / f"{regime}-{density}.rou.xml"
-            if not route.exists():
-                raise SystemExit(f"missing route file: {route}")
-            print(f"[{regime} {density}]", flush=True)
+            # Find ALL route files matching this regime-density (multi-seed support)
+            route_files = sorted(args.routes_dir.glob(f"{regime}-{density}-seed*.rou.xml"))
+            # Also check for legacy single route file
+            legacy_route = args.routes_dir / f"{regime}-{density}.rou.xml"
+            if legacy_route.exists() and not route_files:
+                route_files = [legacy_route]
+            if not route_files:
+                raise SystemExit(f"missing route file(s) for {regime}-{density} in {args.routes_dir}")
+            print(f"[{regime} {density}] ({len(route_files)} route files)", flush=True)
             entry = {}
             for name, model_path, layout in controllers:
                 use_rl = model_path is not None
-                # Run on multiple seeds and aggregate
-                seed_results = []
-                for seed in range(args.seeds):
-                    result = run_one(
-                        f"{name}-{regime}-{density}-seed{seed}",
-                        use_rl,
-                        route,
-                        model_path,
-                        horizon,
-                        layout,
-                        args.obs_noise,
-                        seed=seed,
-                    )
-                    seed_results.append(result)
-                entry[name] = aggregate_results(seed_results)
+                # Run on each route file, then aggregate
+                route_results = []
+                for route_path in route_files:
+                    seed_results = []
+                    for seed in range(args.seeds):
+                        # Determine no_rl_variant from controller name
+                        nr_variant = None
+                        if not use_rl and name.startswith("no_rl_"):
+                            nr_variant = name.replace("no_rl_", "")
+                        result = run_one(
+                            f"{name}-{regime}-{density}-{route_path.stem}-seed{seed}",
+                            use_rl,
+                            route_path,
+                            model_path,
+                            horizon,
+                            layout,
+                            args.obs_noise,
+                            seed=seed,
+                            no_rl_variant=nr_variant,
+                        )
+                        seed_results.append(result)
+                    route_results.append(aggregate_results(seed_results))
+                # Aggregate across routes
+                entry[name] = aggregate_results(route_results)
             results[regime][density] = entry
             fmt = lambda d: (
                 f"{d['mean']:.1f}±{d['std']:.1f}"
